@@ -1,0 +1,37 @@
+{
+  "name": "mcp-xray-cloud",
+  "version": "1.0.0",
+  "description": "MCP server for Xray Cloud (Jira) test management",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "xray",
+    "jira",
+    "test-management",
+    "xray-cloud"
+  ],
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "mcp-xray-cloud": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^4.0.18"
+  }
+}

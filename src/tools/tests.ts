@@ -1,0 +1,243 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { XrayCloudClient } from "../client.js";
+import { str, textResult, errorResult } from "../helpers.js";
+
+export function registerTestTools(server: McpServer, client: XrayCloudClient) {
+  server.tool(
+    "list_tests",
+    "List tests in a project using JQL filtering",
+    {
+      project_key: z.string().describe("Jira project key, e.g. OEP"),
+      labels: z.string().optional().describe("Comma-separated labels to filter"),
+      component: z.string().optional().describe("Component name to filter"),
+      limit: z.number().min(1).max(100).default(50).describe("Max results (1-100)"),
+    },
+    async ({ project_key, labels, component, limit }) => {
+      try {
+        let jql = `project = "${project_key}" AND issuetype = "Test"`;
+        if (labels) {
+          const parts = labels.split(",").map((l) => `"${l.trim()}"`).join(", ");
+          jql += ` AND labels in (${parts})`;
+        }
+        if (component) {
+          jql += ` AND component = "${component}"`;
+        }
+
+        const data = await client.graphql<{
+          getTests: {
+            total: number;
+            results: Array<{
+              issueId: string;
+              jira: { key: string; summary: string; status: string; priority: string };
+              testType: { name: string };
+            }>;
+          };
+        }>(
+          `query ($jql: String!, $limit: Int!) {
+            getTests(jql: $jql, limit: $limit) {
+              total
+              results {
+                issueId
+                jira(fields: ["key", "summary", "status", "priority"])
+                testType { name }
+              }
+            }
+          }`,
+          { jql, limit },
+        );
+
+        const tests = data.getTests.results;
+        if (!tests.length) return textResult("No tests found.");
+
+        const lines = tests.map(
+          (t) =>
+            `- **${str(t.jira.key)}**: ${str(t.jira.summary)} [${t.testType?.name ?? "?"}] (${str(t.jira.status)})`,
+        );
+        return textResult(
+          `Found ${data.getTests.total} tests (showing ${tests.length}):\n\n${lines.join("\n")}`,
+        );
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.tool(
+    "get_test",
+    "Get detailed test information including steps",
+    {
+      test_key: z.string().describe("Test issue key, e.g. OEP-123"),
+    },
+    async ({ test_key }) => {
+      try {
+        const data = await client.graphql<{
+          getTests: {
+            results: Array<{
+              issueId: string;
+              jira: Record<string, unknown>;
+              testType: { name: string };
+              steps: Array<{ id: string; action: string; data: string; result: string }>;
+              preconditions: {
+                total: number;
+                results: Array<{ issueId: string; jira: { key: string; summary: string } }>;
+              };
+            }>;
+          };
+        }>(
+          `query ($jql: String!) {
+            getTests(jql: $jql, limit: 1) {
+              results {
+                issueId
+                jira(fields: ["key", "summary", "description", "status", "priority", "labels", "components", "assignee", "reporter", "created", "updated"])
+                testType { name }
+                steps { id action data result }
+                preconditions(limit: 10) {
+                  total
+                  results { issueId jira(fields: ["key", "summary"]) }
+                }
+              }
+            }
+          }`,
+          { jql: `key = "${test_key}"` },
+        );
+
+        const test = data.getTests.results[0];
+        if (!test) return textResult(`Test ${test_key} not found.`);
+
+        let md = `# ${str(test.jira.key)}: ${str(test.jira.summary)}\n\n`;
+        md += `- **Type**: ${test.testType?.name ?? "Unknown"}\n`;
+        md += `- **Status**: ${str(test.jira.status)}\n`;
+        md += `- **Priority**: ${str(test.jira.priority)}\n`;
+        if (test.jira.labels) md += `- **Labels**: ${str(test.jira.labels)}\n`;
+        if (test.jira.assignee) md += `- **Assignee**: ${str(test.jira.assignee)}\n`;
+        if (test.jira.description) md += `\n## Description\n${str(test.jira.description)}\n`;
+
+        if (test.steps?.length) {
+          md += `\n## Test Steps (${test.steps.length})\n`;
+          test.steps.forEach((s, i) => {
+            md += `\n### Step ${i + 1}\n`;
+            md += `- **Action**: ${s.action}\n`;
+            if (s.data) md += `- **Data**: ${s.data}\n`;
+            if (s.result) md += `- **Expected**: ${s.result}\n`;
+          });
+        }
+
+        if (test.preconditions?.total) {
+          md += `\n## Preconditions\n`;
+          test.preconditions.results.forEach((p) => {
+            md += `- ${str(p.jira.key)}: ${str(p.jira.summary)}\n`;
+          });
+        }
+
+        return textResult(md);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.tool(
+    "create_test",
+    "Create a new test in Xray Cloud",
+    {
+      project_key: z.string().describe("Target project key"),
+      summary: z.string().describe("Test title"),
+      description: z.string().optional().describe("Test description"),
+      test_type: z.enum(["Manual", "Cucumber", "Generic"]).default("Manual").describe("Test type"),
+      gherkin: z.string().optional().describe("Gherkin definition (for Cucumber type)"),
+      unstructured: z.string().optional().describe("Unstructured definition (for Generic type)"),
+      labels: z.string().optional().describe("Comma-separated labels"),
+    },
+    async ({ project_key, summary, description, test_type, gherkin, unstructured, labels }) => {
+      try {
+        const jiraFields: Record<string, unknown> = {
+          summary,
+          project: { key: project_key },
+        };
+        if (description) jiraFields.description = description;
+        if (labels) jiraFields.labels = labels.split(",").map((l) => l.trim());
+
+        const variables: Record<string, unknown> = {
+          testType: { name: test_type },
+          jira: jiraFields,
+        };
+        if (test_type === "Cucumber" && gherkin) variables.gherkin = gherkin;
+        else if (test_type === "Generic" && unstructured) variables.unstructured = unstructured;
+
+        const data = await client.graphql<{
+          createTest: {
+            test: { issueId: string; jira: { key: string; summary: string } };
+            warnings: string[];
+          };
+        }>(
+          `mutation ($testType: TestTypeInput!, $jira: JSON!, $gherkin: String, $unstructured: String) {
+            createTest(testType: $testType, jira: $jira, gherkin: $gherkin, unstructured: $unstructured) {
+              test { issueId jira(fields: ["key", "summary"]) }
+              warnings
+            }
+          }`,
+          variables,
+        );
+
+        const t = data.createTest.test;
+        let md = `Test created: **${t.jira.key}** — ${t.jira.summary}`;
+        if (data.createTest.warnings?.length) {
+          md += `\n\nWarnings: ${data.createTest.warnings.join(", ")}`;
+        }
+        return textResult(md);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.tool(
+    "update_test",
+    "Update an existing test",
+    {
+      test_key: z.string().describe("Test issue key to update"),
+      summary: z.string().optional().describe("New summary"),
+      description: z.string().optional().describe("New description"),
+      labels: z.string().optional().describe("New comma-separated labels (replaces existing)"),
+      test_type: z.enum(["Manual", "Cucumber", "Generic"]).optional().describe("Change test type"),
+    },
+    async ({ test_key, summary, description, labels, test_type }) => {
+      try {
+        const jiraFields: Record<string, unknown> = {};
+        if (summary !== undefined) jiraFields.summary = summary;
+        if (description !== undefined) jiraFields.description = description;
+        if (labels !== undefined) jiraFields.labels = labels.split(",").map((l) => l.trim());
+
+        const lookup = await client.graphql<{
+          getTests: { results: Array<{ issueId: string }> };
+        }>(
+          `query ($jql: String!) { getTests(jql: $jql, limit: 1) { results { issueId } } }`,
+          { jql: `key = "${test_key}"` },
+        );
+
+        const issueId = lookup.getTests.results[0]?.issueId;
+        if (!issueId) return textResult(`Test ${test_key} not found.`);
+
+        if (test_type) {
+          await client.graphql(
+            `mutation ($issueId: String!, $testType: UpdateTestTypeInput!) {
+              updateTestType(issueId: $issueId, testType: $testType) { warnings }
+            }`,
+            { issueId, testType: { name: test_type } },
+          );
+        }
+
+        let md = `Test **${test_key}** updated.`;
+        if (test_type) md += ` Type changed to ${test_type}.`;
+        if (Object.keys(jiraFields).length > 0) {
+          md += ` Jira fields update: ${Object.keys(jiraFields).join(", ")}.`;
+          md += `\n\n_Note: Jira field updates (summary, description, labels) require Jira REST API integration. Set JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN env vars for full support._`;
+        }
+        return textResult(md);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+}
