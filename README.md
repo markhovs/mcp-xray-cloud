@@ -1,6 +1,14 @@
 # mcp-xray-cloud
 
+[![CI](https://github.com/remynln/mcp-xray-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/remynln/mcp-xray-cloud/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![MCP](https://img.shields.io/badge/MCP-compatible-8A2BE2)](https://modelcontextprotocol.io)
+
 An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that connects AI assistants to [Xray Cloud](https://www.getxray.app/) for Jira test management.
+
+Manage tests, test plans, executions, and import CI results — all through natural language via Claude or any MCP-compatible client.
 
 ## Features
 
@@ -15,17 +23,19 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that c
 | **Import Features** | Gherkin `.feature` files |
 | **Export** | Cucumber feature files |
 
+## Quick Start
+
+```bash
+git clone https://github.com/remynln/mcp-xray-cloud.git
+cd mcp-xray-cloud
+npm install
+npm run build
+```
+
 ## Prerequisites
 
 - Node.js 18+
 - An Xray Cloud API key pair ([how to generate](https://docs.getxray.app/display/XRAYCLOUD/Global+Settings%3A+API+Keys))
-
-## Setup
-
-```bash
-npm install
-npm run build
-```
 
 ## Configuration
 
@@ -133,6 +143,14 @@ src/
     └── exports.ts        # Feature export tools
 ```
 
+## Contributing
+
+1. Fork the repo
+2. Create a feature branch (`git checkout -b feat/my-feature`)
+3. Run tests (`npm test`)
+4. Commit your changes
+5. Open a pull request
+
 ## License
 
-MIT
+[MIT](LICENSE)
