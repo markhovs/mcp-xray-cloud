@@ -134,17 +134,24 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
       summary: z.string().describe("Execution title"),
       description: z.string().optional().describe("Description"),
       test_plan_key: z.string().optional().describe("Associate with test plan"),
-      test_environments: z.string().optional().describe("Comma-separated test environments"),
+      test_environments: z.string().optional().describe("Comma-separated test environments, e.g. stage"),
+      test_keys: z
+        .array(z.string())
+        .optional()
+        .describe("Test issue keys to include in the execution, e.g. [\"CLCWP-3103\"]"),
     },
-    async ({ project_key, summary, description, test_plan_key, test_environments }) => {
+    async ({ project_key, summary, description, test_plan_key, test_environments, test_keys }) => {
       try {
-        const jira: Record<string, unknown> = {
+        const fields: Record<string, unknown> = {
           summary,
           project: { key: project_key },
         };
-        if (description) jira.description = description;
+        if (description) fields.description = description;
+        const jira = { fields };
 
         const variables: Record<string, unknown> = { jira };
+        const argDefs = ["$jira: JSON!"];
+        const argUses = ["jira: $jira"];
 
         if (test_plan_key) {
           const lookup = await client.graphql<{
@@ -155,26 +162,39 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
           );
           if (lookup.getTestPlans.results[0]) {
             variables.testPlanId = lookup.getTestPlans.results[0].issueId;
+            argDefs.push("$testPlanId: String");
+            argUses.push("testPlanId: $testPlanId");
+          }
+        }
+
+        if (test_keys?.length) {
+          const jql = `key in (${test_keys.map((k) => `"${k}"`).join(", ")})`;
+          const lookup = await client.graphql<{
+            getTests: { results: Array<{ issueId: string }> };
+          }>(
+            `query ($jql: String!, $limit: Int!) { getTests(jql: $jql, limit: $limit) { results { issueId } } }`,
+            { jql, limit: test_keys.length },
+          );
+          const testIssueIds = lookup.getTests.results.map((t) => t.issueId);
+          if (testIssueIds.length) {
+            variables.testIssueIds = testIssueIds;
+            argDefs.push("$testIssueIds: [String]");
+            argUses.push("testIssueIds: $testIssueIds");
           }
         }
 
         if (test_environments) {
           variables.testEnvironments = test_environments.split(",").map((e) => e.trim());
+          argDefs.push("$testEnvironments: [String]");
+          argUses.push("testEnvironments: $testEnvironments");
         }
 
-        const mutation = variables.testPlanId
-          ? `mutation ($jira: JSON!, $testPlanId: String, $testEnvironments: [String]) {
-              createTestExecution(jira: $jira, testPlanId: $testPlanId, testEnvironments: $testEnvironments) {
-                testExecution { issueId jira(fields: ["key", "summary"]) }
-                warnings
-              }
-            }`
-          : `mutation ($jira: JSON!, $testEnvironments: [String]) {
-              createTestExecution(jira: $jira, testEnvironments: $testEnvironments) {
-                testExecution { issueId jira(fields: ["key", "summary"]) }
-                warnings
-              }
-            }`;
+        const mutation = `mutation (${argDefs.join(", ")}) {
+          createTestExecution(${argUses.join(", ")}) {
+            testExecution { issueId jira(fields: ["key", "summary"]) }
+            warnings
+          }
+        }`;
 
         const data = await client.graphql<{
           createTestExecution: {
@@ -184,7 +204,63 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
         }>(mutation, variables);
 
         const te = data.createTestExecution.testExecution;
-        return textResult(`Test execution created: **${te.jira.key}** — ${te.jira.summary}`);
+        const added = (variables.testIssueIds as string[] | undefined)?.length ?? 0;
+        let md = `Test execution created: **${te.jira.key}** — ${te.jira.summary}`;
+        if (added) md += ` (with ${added} test(s))`;
+        if (data.createTestExecution.warnings?.length) {
+          md += `\n\nWarnings: ${data.createTestExecution.warnings.join(", ")}`;
+        }
+        return textResult(md);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.tool(
+    "add_tests_to_test_execution",
+    "Add existing tests to an existing test execution (creates their test runs)",
+    {
+      test_execution_key: z.string().describe("Test execution issue key, e.g. CLCWP-3641"),
+      test_keys: z.array(z.string()).min(1).describe("Test issue keys to add, e.g. [\"CLCWP-3103\"]"),
+    },
+    async ({ test_execution_key, test_keys }) => {
+      try {
+        const execLookup = await client.graphql<{
+          getTestExecutions: { results: Array<{ issueId: string }> };
+        }>(
+          `query ($jql: String!) { getTestExecutions(jql: $jql, limit: 1) { results { issueId } } }`,
+          { jql: `key = "${test_execution_key}"` },
+        );
+        const execIssueId = execLookup.getTestExecutions.results[0]?.issueId;
+        if (!execIssueId) return textResult(`Test execution ${test_execution_key} not found.`);
+
+        const jql = `key in (${test_keys.map((k) => `"${k}"`).join(", ")})`;
+        const testsLookup = await client.graphql<{
+          getTests: { results: Array<{ issueId: string }> };
+        }>(
+          `query ($jql: String!, $limit: Int!) { getTests(jql: $jql, limit: $limit) { results { issueId } } }`,
+          { jql, limit: test_keys.length },
+        );
+        const testIssueIds = testsLookup.getTests.results.map((t) => t.issueId);
+        if (!testIssueIds.length) return textResult(`None of the tests were found: ${test_keys.join(", ")}`);
+
+        const data = await client.graphql<{
+          addTestsToTestExecution: { addedTests: string[]; warning: string };
+        }>(
+          `mutation ($issueId: String!, $testIssueIds: [String]!) {
+            addTestsToTestExecution(issueId: $issueId, testIssueIds: $testIssueIds) {
+              addedTests
+              warning
+            }
+          }`,
+          { issueId: execIssueId, testIssueIds },
+        );
+
+        const added = data.addTestsToTestExecution.addedTests?.length ?? 0;
+        let md = `Added ${added} test(s) to execution **${test_execution_key}**.`;
+        if (data.addTestsToTestExecution.warning) md += `\n\nWarning: ${data.addTestsToTestExecution.warning}`;
+        return textResult(md);
       } catch (err) {
         return errorResult(err);
       }

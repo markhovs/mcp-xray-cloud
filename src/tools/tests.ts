@@ -147,9 +147,19 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
       test_type: z.enum(["Manual", "Cucumber", "Generic"]).default("Manual").describe("Test type"),
       gherkin: z.string().optional().describe("Gherkin definition (for Cucumber type)"),
       unstructured: z.string().optional().describe("Unstructured definition (for Generic type)"),
+      steps: z
+        .array(
+          z.object({
+            action: z.string().describe("What the tester does"),
+            data: z.string().optional().describe("Input data for the step"),
+            result: z.string().optional().describe("Expected result of the step"),
+          }),
+        )
+        .optional()
+        .describe("Ordered manual steps (Action/Data/Expected) — for Manual test type"),
       labels: z.string().optional().describe("Comma-separated labels"),
     },
-    async ({ project_key, summary, description, test_type, gherkin, unstructured, labels }) => {
+    async ({ project_key, summary, description, test_type, gherkin, unstructured, steps, labels }) => {
       try {
         const jiraFields: Record<string, unknown> = {
           summary,
@@ -160,10 +170,17 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
 
         const variables: Record<string, unknown> = {
           testType: { name: test_type },
-          jira: jiraFields,
+          jira: { fields: jiraFields },
         };
         if (test_type === "Cucumber" && gherkin) variables.gherkin = gherkin;
         else if (test_type === "Generic" && unstructured) variables.unstructured = unstructured;
+        else if (test_type === "Manual" && steps?.length) {
+          variables.steps = steps.map((s) => ({
+            action: s.action,
+            data: s.data ?? "",
+            result: s.result ?? "",
+          }));
+        }
 
         const data = await client.graphql<{
           createTest: {
@@ -171,8 +188,8 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
             warnings: string[];
           };
         }>(
-          `mutation ($testType: TestTypeInput!, $jira: JSON!, $gherkin: String, $unstructured: String) {
-            createTest(testType: $testType, jira: $jira, gherkin: $gherkin, unstructured: $unstructured) {
+          `mutation ($testType: TestTypeInput!, $jira: JSON!, $gherkin: String, $unstructured: String, $steps: [CreateStepInput]) {
+            createTest(testType: $testType, jira: $jira, gherkin: $gherkin, unstructured: $unstructured, steps: $steps) {
               test { issueId jira(fields: ["key", "summary"]) }
               warnings
             }
@@ -235,6 +252,103 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
           md += `\n\n_Note: Jira field updates (summary, description, labels) require Jira REST API integration. Set JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN env vars for full support._`;
         }
         return textResult(md);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.tool(
+    "add_test_steps",
+    "Append manual steps (Action/Data/Expected) to an existing Manual test. Use this to populate an empty test stub.",
+    {
+      test_key: z.string().describe("Test issue key to populate, e.g. CLCWP-3468"),
+      steps: z
+        .array(
+          z.object({
+            action: z.string().describe("What the tester does"),
+            data: z.string().optional().describe("Input data for the step"),
+            result: z.string().optional().describe("Expected result of the step"),
+          }),
+        )
+        .min(1)
+        .describe("Ordered manual steps to append, in execution order"),
+    },
+    async ({ test_key, steps }) => {
+      try {
+        const lookup = await client.graphql<{
+          getTests: { results: Array<{ issueId: string; testType: { name: string } }> };
+        }>(
+          `query ($jql: String!) {
+            getTests(jql: $jql, limit: 1) { results { issueId testType { name } } }
+          }`,
+          { jql: `key = "${test_key}"` },
+        );
+
+        const test = lookup.getTests.results[0];
+        if (!test) return textResult(`Test ${test_key} not found.`);
+
+        let added = 0;
+        for (const s of steps) {
+          await client.graphql(
+            `mutation ($issueId: String!, $step: CreateStepInput!) {
+              addTestStep(issueId: $issueId, step: $step) { id }
+            }`,
+            {
+              issueId: test.issueId,
+              step: { action: s.action, data: s.data ?? "", result: s.result ?? "" },
+            },
+          );
+          added++;
+        }
+
+        return textResult(
+          `Added ${added} step(s) to **${test_key}** (${test.testType?.name ?? "Test"}).`,
+        );
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.tool(
+    "update_test_step",
+    "Update an existing step (action/data/result) in a test's definition. Step number is 1-based as shown by get_test.",
+    {
+      test_key: z.string().describe("Test issue key, e.g. CLCWP-3103"),
+      step_number: z.number().min(1).describe("1-based step number to edit"),
+      action: z.string().optional().describe("New action text"),
+      data: z.string().optional().describe("New data text"),
+      result: z.string().optional().describe("New expected result text"),
+    },
+    async ({ test_key, step_number, action, data, result }) => {
+      try {
+        const lookup = await client.graphql<{
+          getTests: { results: Array<{ steps: Array<{ id: string }> }> };
+        }>(
+          `query ($jql: String!) { getTests(jql: $jql, limit: 1) { results { steps { id } } } }`,
+          { jql: `key = "${test_key}"` },
+        );
+        const steps = lookup.getTests.results[0]?.steps;
+        if (!steps) return textResult(`Test ${test_key} not found.`);
+        const step = steps[step_number - 1];
+        if (!step) return textResult(`Step ${step_number} not found — test has ${steps.length} steps.`);
+
+        const stepInput: Record<string, unknown> = {};
+        if (action !== undefined) stepInput.action = action;
+        if (data !== undefined) stepInput.data = data;
+        if (result !== undefined) stepInput.result = result;
+        if (!Object.keys(stepInput).length) {
+          return textResult("Provide at least one of action/data/result.");
+        }
+
+        await client.graphql(
+          `mutation ($stepId: String!, $step: UpdateStepInput!) {
+            updateTestStep(stepId: $stepId, step: $step) { warnings }
+          }`,
+          { stepId: step.id, step: stepInput },
+        );
+        return textResult(`Step ${step_number} of **${test_key}** updated (${Object.keys(stepInput).join(", ")}).`);
       } catch (err) {
         return errorResult(err);
       }

@@ -110,4 +110,59 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
       }
     },
   );
+
+  server.tool(
+    "add_tests_to_test_set",
+    "Associate one or more existing tests with a test set",
+    {
+      test_set_key: z.string().describe("Test set issue key, e.g. CLCWP-1541"),
+      test_keys: z
+        .array(z.string())
+        .min(1)
+        .describe("Test issue keys to add to the set, e.g. [\"CLCWP-3103\"]"),
+    },
+    async ({ test_set_key, test_keys }) => {
+      try {
+        const setLookup = await client.graphql<{
+          getTestSets: { results: Array<{ issueId: string }> };
+        }>(
+          `query ($jql: String!) { getTestSets(jql: $jql, limit: 1) { results { issueId } } }`,
+          { jql: `key = "${test_set_key}"` },
+        );
+        const setIssueId = setLookup.getTestSets.results[0]?.issueId;
+        if (!setIssueId) return textResult(`Test set ${test_set_key} not found.`);
+
+        const jql = `key in (${test_keys.map((k) => `"${k}"`).join(", ")})`;
+        const testsLookup = await client.graphql<{
+          getTests: { results: Array<{ issueId: string; jira: { key: string } }> };
+        }>(
+          `query ($jql: String!, $limit: Int!) {
+            getTests(jql: $jql, limit: $limit) { results { issueId jira(fields: ["key"]) } }
+          }`,
+          { jql, limit: test_keys.length },
+        );
+        const testIssueIds = testsLookup.getTests.results.map((t) => t.issueId);
+        if (!testIssueIds.length) return textResult(`None of the tests were found: ${test_keys.join(", ")}`);
+
+        const data = await client.graphql<{
+          addTestsToTestSet: { addedTests: string[]; warning: string };
+        }>(
+          `mutation ($issueId: String!, $testIssueIds: [String]!) {
+            addTestsToTestSet(issueId: $issueId, testIssueIds: $testIssueIds) {
+              addedTests
+              warning
+            }
+          }`,
+          { issueId: setIssueId, testIssueIds },
+        );
+
+        const added = data.addTestsToTestSet.addedTests?.length ?? 0;
+        let md = `Added ${added} test(s) to test set **${test_set_key}**.`;
+        if (data.addTestsToTestSet.warning) md += `\n\nWarning: ${data.addTestsToTestSet.warning}`;
+        return textResult(md);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
 }
