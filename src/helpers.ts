@@ -1,4 +1,4 @@
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/server";
 
 /** Format any value into a human-readable string. */
 export function str(val: unknown): string {
@@ -13,15 +13,40 @@ export function str(val: unknown): string {
   return JSON.stringify(val);
 }
 
-/** Wrap a plain string into an MCP text result. */
-export function textResult(text: string) {
-  return { content: [{ type: "text" as const, text }] };
+/** Format a value as a string, or null when absent/empty (for structured output). */
+export function strOrNull(val: unknown): string | null {
+  const s = str(val);
+  return s === "" ? null : s;
 }
 
-/** Convert an error (or error message) into an MCP tool-error result (isError: true). */
-export function errorResult(err: unknown) {
-  const msg = err instanceof Error ? err.message : String(err);
-  return { ...textResult(`Error: ${msg}`), isError: true };
+/** Format a list-ish Jira value (labels, components) as a string array. */
+export function strList(val: unknown): string[] {
+  if (val === null || val === undefined) return [];
+  return Array.isArray(val) ? val.map(str).filter(Boolean) : [str(val)].filter(Boolean);
+}
+
+/**
+ * Build a tool result carrying both a human-readable markdown rendering (`content`)
+ * and the typed payload declared by the tool's outputSchema (`structuredContent`).
+ */
+export function toolResult<T extends Record<string, unknown>>(text: string, structured: T) {
+  return {
+    content: [{ type: "text" as const, text }],
+    structuredContent: structured,
+  } satisfies CallToolResult;
+}
+
+/**
+ * A domain failure (unknown key, invalid combination of arguments, …). Thrown from a tool
+ * handler, the SDK turns it into an `isError: true` result whose text is the message.
+ */
+export class XrayToolError extends Error {
+  override name = "XrayToolError";
+}
+
+/** Append a "Warnings: …" line to markdown when there are any. */
+export function withWarnings(md: string, warnings: readonly string[] | null | undefined): string {
+  return warnings?.length ? `${md}\n\nWarnings: ${warnings.join(", ")}` : md;
 }
 
 /** Quote a value as a JQL string literal, escaping backslashes and double quotes. */
@@ -30,7 +55,7 @@ export function jqlQuote(value: string): string {
 }
 
 /** Build a `key in (...)` JQL clause from issue keys. */
-export function jqlKeyIn(keys: string[]): string {
+export function jqlKeyIn(keys: readonly string[]): string {
   return `key in (${keys.map(jqlQuote).join(", ")})`;
 }
 

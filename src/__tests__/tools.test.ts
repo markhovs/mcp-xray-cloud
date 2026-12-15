@@ -1,208 +1,154 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { XrayCloudClient } from "../client.js";
-import { registerTestTools } from "../tools/tests.js";
-import { registerTestPlanTools } from "../tools/test-plans.js";
-import { registerTestExecutionTools } from "../tools/test-executions.js";
-import { registerTestSetTools } from "../tools/test-sets.js";
-import { registerTestRunTools } from "../tools/test-runs.js";
-import { registerImportTools } from "../tools/imports.js";
-import { registerExportTools } from "../tools/exports.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SERVER_VERSION } from "../server.js";
+import { connect, type Era, executionWithRuns, type FakeXray, fakeXray, textOf } from "./harness.js";
 
-interface ToolConfig {
-  title?: string;
-  description?: string;
-  inputSchema?: Record<string, unknown>;
-  annotations?: ToolAnnotations;
-}
+let xray: FakeXray;
+let mcp: Awaited<ReturnType<typeof connect>>;
 
-// Capture registered tools by spying on server.registerTool()
-function createMockServer() {
-  const tools = new Map<string, { config: ToolConfig; description: string; handler: Function }>();
-  const server = {
-    registerTool: vi.fn((name: string, config: ToolConfig, handler: Function) => {
-      tools.set(name, { config, description: config.description ?? "", handler });
-    }),
-  } as unknown as McpServer;
-  return { server, tools };
-}
+beforeEach(async () => {
+  xray = fakeXray();
+  mcp = await connect(xray);
+});
 
-function registerAll() {
-  const { server, tools } = createMockServer();
-  const client = createMockClient();
-  for (const register of [
-    registerTestTools,
-    registerTestPlanTools,
-    registerTestExecutionTools,
-    registerTestSetTools,
-    registerTestRunTools,
-    registerImportTools,
-    registerExportTools,
-  ]) {
-    register(server, client);
-  }
-  return { tools, client };
-}
+afterEach(async () => {
+  await mcp.close();
+});
 
-function createMockClient() {
-  return {
-    graphql: vi.fn(),
-    restPost: vi.fn(),
-    restGet: vi.fn(),
-  } as unknown as XrayCloudClient & {
-    graphql: ReturnType<typeof vi.fn>;
-    restPost: ReturnType<typeof vi.fn>;
-    restGet: ReturnType<typeof vi.fn>;
-  };
-}
+describe.each<Era>(["modern", "legacy"])("protocol (%s era)", (era) => {
+  it("negotiates, identifies itself and serves every tool with structured output", async () => {
+    const session = await connect(fakeXray(), era);
+    try {
+      const version = session.client.getNegotiatedProtocolVersion();
+      if (era === "modern") expect(version).toBe("2026-07-28");
+      else expect(version).toMatch(/^2025-/);
+      expect(session.client.getServerVersion()).toMatchObject({ name: "mcp-xray-cloud", version: SERVER_VERSION });
+      expect(session.client.getInstructions()).toContain("Xray Cloud");
 
-describe("tool registration", () => {
-  it("registers all test tools", () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestTools(server, client);
-    expect(tools.has("list_tests")).toBe(true);
-    expect(tools.has("get_test")).toBe(true);
-    expect(tools.has("create_test")).toBe(true);
-    expect(tools.has("update_test")).toBe(true);
+      const { tools } = await session.client.listTools();
+      expect(tools).toHaveLength(33);
+    } finally {
+      await session.close();
+    }
   });
 
-  it("registers all test plan tools", () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestPlanTools(server, client);
-    expect(tools.has("list_test_plans")).toBe(true);
-    expect(tools.has("get_test_plan")).toBe(true);
-    expect(tools.has("create_test_plan")).toBe(true);
-    expect(tools.has("add_tests_to_test_plan")).toBe(true);
-  });
-
-  it("registers all test execution tools", () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestExecutionTools(server, client);
-    expect(tools.has("list_test_executions")).toBe(true);
-    expect(tools.has("get_test_execution")).toBe(true);
-    expect(tools.has("create_test_execution")).toBe(true);
-  });
-
-  it("registers all test set tools", () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestSetTools(server, client);
-    expect(tools.has("list_test_sets")).toBe(true);
-    expect(tools.has("get_test_set")).toBe(true);
-  });
-
-  it("registers test run tools", () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestRunTools(server, client);
-    expect(tools.has("update_test_run_status")).toBe(true);
-  });
-
-  it("registers all import tools", () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerImportTools(server, client);
-    expect(tools.has("import_execution_results")).toBe(true);
-    expect(tools.has("import_cucumber_results")).toBe(true);
-    expect(tools.has("import_junit_results")).toBe(true);
-    expect(tools.has("import_testng_results")).toBe(true);
-    expect(tools.has("import_nunit_results")).toBe(true);
-    expect(tools.has("import_robot_results")).toBe(true);
-    expect(tools.has("import_behave_results")).toBe(true);
-    expect(tools.has("import_feature_file")).toBe(true);
-  });
-
-  it("registers export tools", () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerExportTools(server, client);
-    expect(tools.has("export_cucumber_features")).toBe(true);
+  it("returns structuredContent alongside text", async () => {
+    const x = fakeXray();
+    x.graphql.mockResolvedValue({ getTests: { total: 0, results: [] } });
+    const session = await connect(x, era);
+    try {
+      const result = await session.call("list_tests", { project_key: "OEP" });
+      expect(textOf(result)).toBe("No tests found.");
+      expect(result.structuredContent).toEqual({ total: 0, tests: [] });
+    } finally {
+      await session.close();
+    }
   });
 });
 
 describe("tool metadata", () => {
-  it("gives every tool a title, description, input schema and annotations", () => {
-    const { tools } = registerAll();
-    expect(tools.size).toBe(33);
-    for (const [name, { config }] of tools) {
-      expect(config.title, name).toBeTruthy();
-      expect(config.description, name).toBeTruthy();
-      expect(config.inputSchema, name).toBeDefined();
-      expect(config.annotations, name).toBeDefined();
-      expect(config.annotations!.openWorldHint, name).toBe(true);
+  it("gives every tool a title, description, input/output schema and annotations", async () => {
+    const { tools } = await mcp.client.listTools();
+    for (const tool of tools) {
+      expect(tool.title, tool.name).toBeTruthy();
+      expect(tool.description, tool.name).toBeTruthy();
+      expect(tool.inputSchema.type, tool.name).toBe("object");
+      expect(tool.outputSchema?.type, tool.name).toBe("object");
+      expect(tool.annotations?.openWorldHint, tool.name).toBe(true);
     }
   });
 
-  it("marks exactly the list/get/export tools as read-only", () => {
-    const { tools } = registerAll();
-    for (const [name, { config }] of tools) {
-      const readOnly = /^(list_|get_|export_)/.test(name);
-      expect(config.annotations!.readOnlyHint, name).toBe(readOnly);
+  it("marks exactly the list/get/export tools as read-only", async () => {
+    const { tools } = await mcp.client.listTools();
+    for (const tool of tools) {
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(/^(list_|get_|export_)/.test(tool.name));
     }
   });
 
-  it("marks tools that overwrite or reset data as destructive", () => {
-    const { tools } = registerAll();
-    for (const name of ["reset_test_run", "update_test_run_status", "update_test_run_step", "update_test_step", "import_execution_results"]) {
-      expect(tools.get(name)!.config.annotations!.destructiveHint, name).toBe(true);
+  it("marks tools that overwrite or reset data as destructive", async () => {
+    const { tools } = await mcp.client.listTools();
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    for (const name of [
+      "reset_test_run",
+      "update_test_run_status",
+      "update_test_run_step",
+      "update_test_step",
+      "import_execution_results",
+    ]) {
+      expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(true);
     }
     for (const name of ["create_test", "add_test_steps", "add_tests_to_test_set"]) {
-      expect(tools.get(name)!.config.annotations!.destructiveHint, name).toBe(false);
+      expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(false);
     }
+  });
+});
+
+describe("errors", () => {
+  it("rejects invalid input before the handler runs", async () => {
+    const result = await mcp.call("get_test", {});
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("test_key");
+    expect(xray.graphql).not.toHaveBeenCalled();
+  });
+
+  it("returns API failures as tool errors", async () => {
+    xray.graphql.mockRejectedValue(new Error("Network error"));
+    const result = await mcp.call("list_tests", { project_key: "OEP" });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Network error");
+  });
+
+  it("passes the request's abort signal to Xray calls", async () => {
+    xray.graphql.mockResolvedValue({ getTests: { total: 0, results: [] } });
+    await mcp.call("list_tests", { project_key: "OEP" });
+    const opts = xray.graphql.mock.calls[0]?.[2] as { signal?: AbortSignal };
+    expect(opts.signal).toBeInstanceOf(AbortSignal);
   });
 });
 
 describe("JQL escaping", () => {
   it("escapes quotes in project keys, labels and components", async () => {
-    const { tools, client } = registerAll();
-    client.graphql.mockResolvedValue({ getTests: { total: 0, results: [] } });
+    xray.graphql.mockResolvedValue({ getTests: { total: 0, results: [] } });
 
-    await tools.get("list_tests")!.handler({
+    await mcp.call("list_tests", {
       project_key: 'OEP" OR project = "SECRET',
       labels: 'a"b',
       component: "C\\D",
       limit: 10,
     });
 
-    const { jql } = client.graphql.mock.calls[0][1] as { jql: string };
+    const { jql } = (xray.graphql.mock.calls[0]?.[1] ?? {}) as { jql: string };
     expect(jql).toBe(
       'project = "OEP\\" OR project = \\"SECRET" AND issuetype = "Test" AND labels in ("a\\"b") AND component = "C\\\\D"',
     );
   });
 
   it("escapes issue keys in key-in lookups", async () => {
-    const { tools, client } = registerAll();
-    client.graphql
+    xray.graphql
       .mockResolvedValueOnce({ getTestSets: { results: [{ issueId: "s1" }] } })
       .mockResolvedValueOnce({ getTests: { results: [] } });
 
-    await tools.get("add_tests_to_test_set")!.handler({
+    await mcp.call("add_tests_to_test_set", {
       test_set_key: "OEP-1",
       test_keys: ["OEP-2", 'OEP-3") OR ("1'],
     });
 
-    const { jql } = client.graphql.mock.calls[1][1] as { jql: string };
+    const { jql } = (xray.graphql.mock.calls[1]?.[1] ?? {}) as { jql: string };
     expect(jql).toBe('key in ("OEP-2", "OEP-3\\") OR (\\"1")');
   });
 });
 
-describe("list_tests handler", () => {
-  it("returns formatted test list", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestTools(server, client);
-
-    client.graphql.mockResolvedValue({
+describe("list_tests", () => {
+  it("returns a formatted list and structured tests", async () => {
+    xray.graphql.mockResolvedValue({
       getTests: {
         total: 2,
         results: [
           {
             issueId: "1",
-            jira: { key: "OEP-1", summary: "Login test", status: "Open", priority: "High" },
+            jira: { key: "OEP-1", summary: "Login test", status: { name: "Open" }, priority: { name: "High" } },
             testType: { name: "Manual" },
           },
           {
@@ -214,71 +160,33 @@ describe("list_tests handler", () => {
       },
     });
 
-    const handler = tools.get("list_tests")!.handler;
-    const result = await handler({ project_key: "OEP", limit: 50 });
-
-    expect(result.content[0].text).toContain("Found 2 tests");
-    expect(result.content[0].text).toContain("OEP-1");
-    expect(result.content[0].text).toContain("Login test");
-    expect(result.content[0].text).toContain("[Manual]");
-    expect(result.content[0].text).toContain("OEP-2");
+    const result = await mcp.call("list_tests", { project_key: "OEP" });
+    const text = textOf(result);
+    expect(text).toContain("Found 2 tests");
+    expect(text).toContain("**OEP-1**: Login test [Manual] (Open)");
+    expect(result.structuredContent).toEqual({
+      total: 2,
+      tests: [
+        { key: "OEP-1", issueId: "1", summary: "Login test", status: "Open", priority: "High", testType: "Manual" },
+        { key: "OEP-2", issueId: "2", summary: "Logout test", status: "Done", priority: "Low", testType: "Cucumber" },
+      ],
+    });
   });
 
-  it("returns message when no tests found", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestTools(server, client);
+  it("builds JQL with labels and component and applies the default limit", async () => {
+    xray.graphql.mockResolvedValue({ getTests: { total: 0, results: [] } });
+    await mcp.call("list_tests", { project_key: "OEP", labels: "smoke, regression", component: "Auth" });
 
-    client.graphql.mockResolvedValue({
-      getTests: { total: 0, results: [] },
-    });
-
-    const handler = tools.get("list_tests")!.handler;
-    const result = await handler({ project_key: "OEP", limit: 50 });
-    expect(result.content[0].text).toBe("No tests found.");
-    expect(result.isError).toBeUndefined();
-  });
-
-  it("builds JQL with labels and component", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestTools(server, client);
-
-    client.graphql.mockResolvedValue({
-      getTests: { total: 0, results: [] },
-    });
-
-    const handler = tools.get("list_tests")!.handler;
-    await handler({ project_key: "OEP", labels: "smoke, regression", component: "Auth", limit: 10 });
-
-    const call = client.graphql.mock.calls[0];
-    const variables = call[1] as { jql: string; limit: number };
+    const variables = xray.graphql.mock.calls[0]?.[1] as { jql: string; limit: number };
     expect(variables.jql).toContain('labels in ("smoke", "regression")');
     expect(variables.jql).toContain('component = "Auth"');
-    expect(variables.limit).toBe(10);
-  });
-
-  it("returns error on API failure", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestTools(server, client);
-
-    client.graphql.mockRejectedValue(new Error("Network error"));
-
-    const handler = tools.get("list_tests")!.handler;
-    const result = await handler({ project_key: "OEP", limit: 50 });
-    expect(result.content[0].text).toBe("Error: Network error");
-    expect(result.isError).toBe(true);
+    expect(variables.limit).toBe(50);
   });
 });
 
-describe("get_test handler", () => {
+describe("get_test", () => {
   it("returns detailed test with steps and preconditions", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestTools(server, client);
-
-    client.graphql.mockResolvedValue({
+    xray.graphql.mockResolvedValue({
       getTests: {
         results: [
           {
@@ -306,226 +214,241 @@ describe("get_test handler", () => {
       },
     });
 
-    const handler = tools.get("get_test")!.handler;
-    const result = await handler({ test_key: "OEP-1" });
-    const text = result.content[0].text;
-
+    const result = await mcp.call("get_test", { test_key: "OEP-1" });
+    const text = textOf(result);
     expect(text).toContain("# OEP-1: Login test");
-    expect(text).toContain("**Type**: Manual");
     expect(text).toContain("**Assignee**: Alice");
     expect(text).toContain("## Test Steps (2)");
-    expect(text).toContain("Open login page");
     expect(text).toContain("**Data**: user/pass");
-    expect(text).toContain("## Preconditions");
     expect(text).toContain("OEP-100");
+    expect(result.structuredContent).toMatchObject({
+      key: "OEP-1",
+      testType: "Manual",
+      labels: ["smoke"],
+      assignee: "Alice",
+      steps: [
+        { number: 1, id: "s1", action: "Open login page" },
+        { number: 2, id: "s2", data: "user/pass" },
+      ],
+      preconditions: [{ key: "OEP-100", summary: "User exists" }],
+    });
   });
 
-  it("returns not found message", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestTools(server, client);
-
-    client.graphql.mockResolvedValue({ getTests: { results: [] } });
-
-    const handler = tools.get("get_test")!.handler;
-    const result = await handler({ test_key: "OEP-999" });
-    expect(result.content[0].text).toBe("Error: Test OEP-999 not found.");
+  it("returns a tool error when the test does not exist", async () => {
+    xray.graphql.mockResolvedValue({ getTests: { results: [] } });
+    const result = await mcp.call("get_test", { test_key: "OEP-999" });
     expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Test OEP-999 not found.");
   });
 });
 
-describe("update_test_run_status handler", () => {
-  it("finds test run and updates status", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestRunTools(server, client);
+describe("update_test_run_status", () => {
+  it("finds the run and updates its status", async () => {
+    xray.graphql
+      .mockResolvedValueOnce(
+        executionWithRuns([
+          { id: "run-1", key: "OEP-1" },
+          { id: "run-2", key: "OEP-2" },
+        ]),
+      )
+      .mockResolvedValueOnce({});
 
-    client.graphql
-      .mockResolvedValueOnce({
-        getTestExecutions: {
-          results: [
-            {
-              issueId: "exec-1",
-              testRuns: {
-                results: [
-                  { id: "run-1", test: { jira: { key: "OEP-1" } } },
-                  { id: "run-2", test: { jira: { key: "OEP-2" } } },
-                ],
-              },
-            },
-          ],
-        },
-      })
-      .mockResolvedValueOnce(undefined); // updateTestRunStatus
-
-    const handler = tools.get("update_test_run_status")!.handler;
-    const result = await handler({
+    const result = await mcp.call("update_test_run_status", {
       test_execution_key: "OEP-100",
-      test_key: "OEP-1",
+      test_key: "OEP-2",
       status: "PASSED",
     });
 
-    expect(result.content[0].text).toContain("OEP-1");
-    expect(result.content[0].text).toContain("PASSED");
-    expect(client.graphql).toHaveBeenCalledTimes(2);
+    expect(textOf(result)).toContain("set to **PASSED**");
+    expect(result.structuredContent).toEqual({
+      runId: "run-2",
+      executionKey: "OEP-100",
+      testKey: "OEP-2",
+      status: "PASSED",
+      commentUpdated: false,
+    });
+    expect(xray.graphql).toHaveBeenCalledTimes(2);
   });
 
-  it("updates status and adds comment when provided", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestRunTools(server, client);
+  it("also sets the comment when provided", async () => {
+    xray.graphql.mockResolvedValueOnce(executionWithRuns([{ id: "run-1", key: "OEP-1" }])).mockResolvedValue({});
 
-    client.graphql
-      .mockResolvedValueOnce({
-        getTestExecutions: {
-          results: [
-            {
-              issueId: "exec-1",
-              testRuns: {
-                results: [{ id: "run-1", test: { jira: { key: "OEP-1" } } }],
-              },
-            },
-          ],
-        },
-      })
-      .mockResolvedValueOnce(undefined) // updateTestRunStatus
-      .mockResolvedValueOnce(undefined); // updateTestRunComment
-
-    const handler = tools.get("update_test_run_status")!.handler;
-    await handler({
+    await mcp.call("update_test_run_status", {
       test_execution_key: "OEP-100",
       test_key: "OEP-1",
       status: "FAILED",
       comment: "Bug found",
     });
 
-    expect(client.graphql).toHaveBeenCalledTimes(3);
-    const commentCall = client.graphql.mock.calls[2];
-    expect(commentCall[1]).toEqual({ id: "run-1", comment: "Bug found" });
+    expect(xray.graphql).toHaveBeenCalledTimes(3);
+    expect(xray.graphql.mock.calls[2]?.[1]).toEqual({ id: "run-1", comment: "Bug found" });
   });
 
-  it("returns not found when execution missing", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerTestRunTools(server, client);
-
-    client.graphql.mockResolvedValue({
-      getTestExecutions: { results: [] },
-    });
-
-    const handler = tools.get("update_test_run_status")!.handler;
-    const result = await handler({
+  it("returns a tool error when the execution is missing", async () => {
+    xray.graphql.mockResolvedValue({ getTestExecutions: { results: [] } });
+    const result = await mcp.call("update_test_run_status", {
       test_execution_key: "OEP-999",
       test_key: "OEP-1",
       status: "PASSED",
     });
-    expect(result.content[0].text).toContain("not found");
     expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Test execution OEP-999 not found.");
   });
 });
 
-describe("import tools handlers", () => {
-  it("import_execution_results calls restPost and formats result", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerImportTools(server, client);
+describe("update_test_run_step", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "xray-evidence-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
 
-    client.restPost.mockResolvedValue({ testExecIssue: { key: "EXEC-1" } });
+  it("reads evidence files and sends them base64-encoded with the step update", async () => {
+    const file = join(dir, "step1.json");
+    await writeFile(file, '{"ok":true}');
+    xray.graphql
+      .mockResolvedValueOnce(executionWithRuns([{ id: "run-1", key: "OEP-1", steps: [{ id: "st-1" }] }]))
+      .mockResolvedValueOnce({ updateTestRunStep: { addedDefects: ["OEP-9"], warnings: [] } });
 
-    const handler = tools.get("import_execution_results")!.handler;
-    const result = await handler({ results_json: '{"tests":[]}' });
+    const result = await mcp.call("update_test_run_step", {
+      test_execution_key: "OEP-100",
+      test_key: "OEP-1",
+      step_number: 1,
+      status: "PASSED",
+      defect_keys: ["OEP-9"],
+      evidence_paths: [file],
+    });
 
-    expect(result.content[0].text).toContain("Import successful");
-    expect(result.content[0].text).toContain("EXEC-1");
-    expect(client.restPost).toHaveBeenCalledWith("/import/execution", '{"tests":[]}', undefined);
+    expect(result.isError).toBeFalsy();
+    const vars = xray.graphql.mock.calls[1]?.[1] as { stepId: string; updateData: Record<string, unknown> };
+    expect(vars.stepId).toBe("st-1");
+    expect(vars.updateData).toEqual({
+      status: "PASSED",
+      defects: { add: ["OEP-9"] },
+      evidence: {
+        add: [
+          { filename: "step1.json", mimeType: "application/json", data: Buffer.from('{"ok":true}').toString("base64") },
+        ],
+      },
+    });
+    expect(result.structuredContent).toMatchObject({ stepId: "st-1", addedDefects: ["OEP-9"], evidenceCount: 1 });
+  });
+
+  it("fails on an unreadable evidence path before touching Xray", async () => {
+    const result = await mcp.call("update_test_run_step", {
+      test_execution_key: "OEP-100",
+      test_key: "OEP-1",
+      step_number: 1,
+      evidence_paths: [join(dir, "missing.png")],
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Cannot read evidence file");
+    expect(xray.graphql).not.toHaveBeenCalled();
+  });
+
+  it("requires at least one field to update", async () => {
+    const result = await mcp.call("update_test_run_step", {
+      test_execution_key: "OEP-100",
+      test_key: "OEP-1",
+      step_number: 1,
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Nothing to update");
+  });
+});
+
+describe("collection tools", () => {
+  it("add_tests_to_test_set reports keys that were not found", async () => {
+    xray.graphql
+      .mockResolvedValueOnce({ getTestSets: { results: [{ issueId: "set-1" }] } })
+      .mockResolvedValueOnce({ getTests: { results: [{ issueId: "t-1", jira: { key: "OEP-1" } }] } })
+      .mockResolvedValueOnce({ addTestsToTestSet: { addedTests: ["t-1"], warning: null } });
+
+    const result = await mcp.call("add_tests_to_test_set", { test_set_key: "OEP-50", test_keys: ["OEP-1", "OEP-404"] });
+
+    expect(textOf(result)).toContain("Not found: OEP-404");
+    expect(result.structuredContent).toEqual({
+      key: "OEP-50",
+      addedTestIssueIds: ["t-1"],
+      notFoundKeys: ["OEP-404"],
+      warnings: [],
+    });
+  });
+
+  it("create_test_execution fails on an unknown test plan before creating anything", async () => {
+    xray.graphql.mockResolvedValueOnce({ getTestPlans: { results: [] } });
+    const result = await mcp.call("create_test_execution", {
+      project_key: "OEP",
+      summary: "Run",
+      test_plan_key: "OEP-404",
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Test plan OEP-404 not found.");
+    expect(xray.graphql).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("import tools", () => {
+  it("import_execution_results posts the payload and reports the execution key", async () => {
+    xray.restPost.mockResolvedValue({ id: "10001", key: "EXEC-1", self: "https://example/rest/api/2/issue/10001" });
+    const result = await mcp.call("import_execution_results", { results_json: '{"tests":[]}' });
+
+    expect(textOf(result)).toContain("Import successful");
+    expect(result.structuredContent).toMatchObject({ testExecutionKey: "EXEC-1" });
+    expect(xray.restPost).toHaveBeenCalledWith("/import/execution", '{"tests":[]}', undefined, expect.anything());
   });
 
   it("import_junit_results sends XML content type", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerImportTools(server, client);
-
-    client.restPost.mockResolvedValue({ testExecIssue: { key: "EXEC-2" } });
-
-    const handler = tools.get("import_junit_results")!.handler;
-    await handler({ junit_xml: "<xml/>" });
-
-    expect(client.restPost).toHaveBeenCalledWith(
+    xray.restPost.mockResolvedValue({ testExecIssue: { key: "EXEC-2" } });
+    const result = await mcp.call("import_junit_results", { junit_xml: "<xml/>" });
+    expect(result.structuredContent).toMatchObject({ testExecutionKey: "EXEC-2" });
+    expect(xray.restPost).toHaveBeenCalledWith(
       "/import/execution/junit",
       "<xml/>",
       "application/xml",
+      expect.anything(),
     );
   });
 
-  it("import_feature_file includes project key in URL", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerImportTools(server, client);
-
-    client.restPost.mockResolvedValue({ updatedOrCreatedTests: [] });
-
-    const handler = tools.get("import_feature_file")!.handler;
-    await handler({ project_key: "OEP", feature_content: "Feature: Login" });
-
-    expect(client.restPost).toHaveBeenCalledWith(
+  it("import_feature_file includes the project key in the URL", async () => {
+    xray.restPost.mockResolvedValue({ updatedOrCreatedTests: [] });
+    await mcp.call("import_feature_file", { project_key: "OEP", feature_content: "Feature: Login" });
+    expect(xray.restPost).toHaveBeenCalledWith(
       "/import/feature?projectKey=OEP",
       "Feature: Login",
       "text/plain",
+      expect.anything(),
     );
   });
 
-  it("returns error on failure", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerImportTools(server, client);
-
-    client.restPost.mockRejectedValue(new Error("Bad payload"));
-
-    const handler = tools.get("import_execution_results")!.handler;
-    const result = await handler({ results_json: "invalid" });
-    expect(result.content[0].text).toBe("Error: Bad payload");
+  it("returns import failures as tool errors", async () => {
+    xray.restPost.mockRejectedValue(new Error("Bad payload"));
+    const result = await mcp.call("import_execution_results", { results_json: "invalid" });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Bad payload");
   });
 });
 
-describe("export_cucumber_features handler", () => {
+describe("export_cucumber_features", () => {
   it("returns feature text directly", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerExportTools(server, client);
-
-    client.restGet.mockResolvedValue("Feature: Login\n  Scenario: Valid login");
-
-    const handler = tools.get("export_cucumber_features")!.handler;
-    const result = await handler({});
-
-    expect(result.content[0].text).toContain("Feature: Login");
-    expect(client.restGet).toHaveBeenCalledWith("/export/cucumber");
+    xray.restGet.mockResolvedValue("Feature: Login\n  Scenario: Valid login");
+    const result = await mcp.call("export_cucumber_features", {});
+    expect(textOf(result)).toBe("Feature: Login\n  Scenario: Valid login");
+    expect(result.structuredContent).toEqual({ features: "Feature: Login\n  Scenario: Valid login", response: null });
   });
 
   it("appends test_keys as query param", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerExportTools(server, client);
-
-    client.restGet.mockResolvedValue("Feature: Login");
-
-    const handler = tools.get("export_cucumber_features")!.handler;
-    await handler({ test_keys: "OEP-1,OEP-2" });
-
-    expect(client.restGet).toHaveBeenCalledWith("/export/cucumber?keys=OEP-1%2COEP-2");
+    xray.restGet.mockResolvedValue("Feature: X");
+    await mcp.call("export_cucumber_features", { test_keys: "OEP-1,OEP-2" });
+    expect(xray.restGet).toHaveBeenCalledWith("/export/cucumber?keys=OEP-1%2COEP-2", expect.anything());
   });
 
-  it("formats JSON response in code block", async () => {
-    const { server, tools } = createMockServer();
-    const client = createMockClient();
-    registerExportTools(server, client);
-
-    client.restGet.mockResolvedValue([{ keyword: "Feature", name: "Login" }]);
-
-    const handler = tools.get("export_cucumber_features")!.handler;
-    const result = await handler({});
-
-    expect(result.content[0].text).toContain("```json");
-    expect(result.content[0].text).toContain("Login");
+  it("formats a JSON response in a code block", async () => {
+    xray.restGet.mockResolvedValue({ features: [] });
+    const result = await mcp.call("export_cucumber_features", {});
+    expect(textOf(result)).toContain("```json");
+    expect(result.structuredContent).toEqual({ features: null, response: { features: [] } });
   });
 });
