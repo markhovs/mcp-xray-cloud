@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { str, textResult, errorResult } from "../helpers.js";
+import { describe, expect, it } from "vitest";
+import { jqlKeyIn, jqlQuote, str, strList, strOrNull, toolResult, withWarnings } from "../helpers.js";
 
 describe("str", () => {
   it("returns empty string for null and undefined", () => {
@@ -45,33 +45,49 @@ describe("str", () => {
   });
 });
 
-describe("textResult", () => {
-  it("wraps text in MCP content format", () => {
-    const result = textResult("hello");
-    expect(result).toEqual({
+describe("toolResult", () => {
+  it("carries markdown text and structured content", () => {
+    expect(toolResult("hello", { a: 1 })).toEqual({
       content: [{ type: "text", text: "hello" }],
+      structuredContent: { a: 1 },
     });
-  });
-
-  it("handles empty string", () => {
-    const result = textResult("");
-    expect(result.content[0].text).toBe("");
   });
 });
 
-describe("errorResult", () => {
-  it("formats Error instances", () => {
-    const result = errorResult(new Error("something broke"));
-    expect(result.content[0].text).toBe("Error: something broke");
+describe("strOrNull / strList", () => {
+  it("maps empty values to null", () => {
+    expect(strOrNull(undefined)).toBeNull();
+    expect(strOrNull("")).toBeNull();
+    expect(strOrNull({ name: "Open" })).toBe("Open");
   });
 
-  it("formats string errors", () => {
-    const result = errorResult("raw error");
-    expect(result.content[0].text).toBe("Error: raw error");
+  it("normalizes list-ish Jira values", () => {
+    expect(strList(undefined)).toEqual([]);
+    expect(strList(["a", { name: "b" }])).toEqual(["a", "b"]);
+    expect(strList("solo")).toEqual(["solo"]);
+  });
+});
+
+describe("withWarnings", () => {
+  it("appends warnings only when present", () => {
+    expect(withWarnings("done", [])).toBe("done");
+    expect(withWarnings("done", null)).toBe("done");
+    expect(withWarnings("done", ["w1", "w2"])).toBe("done\n\nWarnings: w1, w2");
+  });
+});
+
+describe("jqlQuote", () => {
+  it("wraps plain values in double quotes", () => {
+    expect(jqlQuote("OEP-1")).toBe('"OEP-1"');
   });
 
-  it("formats non-string non-Error values", () => {
-    const result = errorResult(404);
-    expect(result.content[0].text).toBe("Error: 404");
+  it("escapes double quotes and backslashes", () => {
+    expect(jqlQuote('a"b\\c')).toBe('"a\\"b\\\\c"');
+  });
+});
+
+describe("jqlKeyIn", () => {
+  it("builds a key-in clause", () => {
+    expect(jqlKeyIn(["OEP-1", "OEP-2"])).toBe('key in ("OEP-1", "OEP-2")');
   });
 });

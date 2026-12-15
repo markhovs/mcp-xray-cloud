@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { XrayCloudClient } from "../client.js";
 
 function mockFetchResponse(body: string | object, status = 200, headers?: Record<string, string>) {
@@ -63,7 +63,7 @@ describe("XrayCloudClient", () => {
       const graphqlResponse = { data: { getTests: { total: 0, results: [] } } };
 
       let callCount = 0;
-      const fetchMock = vi.fn().mockImplementation((url: string) => {
+      const fetchMock = vi.fn().mockImplementation(() => {
         callCount++;
         if (callCount === 1) {
           // Auth call
@@ -89,7 +89,7 @@ describe("XrayCloudClient", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
       // Verify auth call
-      const authCall = fetchMock.mock.calls[0];
+      const authCall = fetchMock.mock.calls[0]!;
       expect(authCall[0]).toContain("/api/v2/authenticate");
       expect(JSON.parse(authCall[1].body)).toEqual({
         client_id: "test-id",
@@ -97,7 +97,7 @@ describe("XrayCloudClient", () => {
       });
 
       // Verify GraphQL call
-      const gqlCall = fetchMock.mock.calls[1];
+      const gqlCall = fetchMock.mock.calls[1]!;
       expect(gqlCall[0]).toContain("/api/v2/graphql");
       expect(gqlCall[1].headers.Authorization).toBe("Bearer test-token-123");
 
@@ -130,21 +130,16 @@ describe("XrayCloudClient", () => {
 
       // 1 auth + 2 graphql = 3 total (auth only called once)
       expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(fetchMock.mock.calls[0][0]).toContain("/authenticate");
-      expect(fetchMock.mock.calls[1][0]).toContain("/graphql");
-      expect(fetchMock.mock.calls[2][0]).toContain("/graphql");
+      expect(fetchMock.mock.calls[0]![0]).toContain("/authenticate");
+      expect(fetchMock.mock.calls[1]![0]).toContain("/graphql");
+      expect(fetchMock.mock.calls[2]![0]).toContain("/graphql");
     });
 
     it("throws on authentication failure", async () => {
-      vi.stubGlobal(
-        "fetch",
-        mockFetchResponse("Unauthorized", 401),
-      );
+      vi.stubGlobal("fetch", mockFetchResponse("Unauthorized", 401));
 
       const client = new XrayCloudClient();
-      await expect(client.graphql("query { a }")).rejects.toThrow(
-        "Xray authentication failed (401): Unauthorized",
-      );
+      await expect(client.graphql("query { a }")).rejects.toThrow("Xray authentication failed (401): Unauthorized");
     });
 
     it("throws on GraphQL errors in response", async () => {
@@ -176,9 +171,7 @@ describe("XrayCloudClient", () => {
       );
 
       const client = new XrayCloudClient();
-      await expect(client.graphql("query { bad }")).rejects.toThrow(
-        "GraphQL errors: Field not found, Invalid query",
-      );
+      await expect(client.graphql("query { bad }")).rejects.toThrow("GraphQL errors: Field not found, Invalid query");
     });
 
     it("throws on non-OK GraphQL HTTP response", async () => {
@@ -344,6 +337,76 @@ describe("XrayCloudClient", () => {
       const client = new XrayCloudClient();
       const result = await client.restGet("/export/cucumber");
       expect(result).toBe("Feature: Login");
+    });
+  });
+
+  describe("network failures", () => {
+    it("turns low-level fetch errors into a readable message naming the host", async () => {
+      const err = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(err));
+      process.env.XRAY_BASE_URL = "http://127.0.0.1:9";
+      const client = new XrayCloudClient();
+      await expect(client.graphql("query { a }")).rejects.toThrow(
+        "Cannot reach Xray at http://127.0.0.1:9: fetch failed (ECONNREFUSED)",
+      );
+      vi.unstubAllGlobals();
+    });
+
+    it("passes an abort signal on every request and propagates caller cancellation", async () => {
+      const fetchMock = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        return Promise.reject(init.signal?.reason ?? new Error("aborted"));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      controller.abort(new Error("cancelled by client"));
+      const client = new XrayCloudClient();
+      await expect(client.graphql("query { a }", undefined, { signal: controller.signal })).rejects.toThrow(
+        "cancelled by client",
+      );
+      vi.unstubAllGlobals();
+    });
+  });
+
+  describe("rate limiting", () => {
+    const tooMany = (nextValidRequestDate: string) => ({
+      ok: false,
+      status: 429,
+      text: () => Promise.resolve(JSON.stringify({ error: { text: "Too many requests", nextValidRequestDate } })),
+      headers: { get: () => null },
+    });
+    const ok = (body: unknown) => ({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(JSON.stringify(body)),
+      json: () => Promise.resolve(body),
+      headers: { get: () => null },
+    });
+
+    it("waits until nextValidRequestDate and retries", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(ok("token"))
+        .mockResolvedValueOnce(tooMany(new Date(Date.now() + 50).toISOString()))
+        .mockResolvedValueOnce(ok({ data: { a: 1 } }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new XrayCloudClient();
+      await expect(client.graphql("query { a }")).resolves.toEqual({ a: 1 });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      vi.unstubAllGlobals();
+    });
+
+    it("gives up with a clear message when the wait is too long", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(ok("token"))
+        .mockResolvedValueOnce(tooMany(new Date(Date.now() + 10 * 60_000).toISOString()));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new XrayCloudClient();
+      await expect(client.graphql("query { a }")).rejects.toThrow(
+        /Xray rate limit reached; next request allowed in \d+ s/,
+      );
+      vi.unstubAllGlobals();
     });
   });
 });

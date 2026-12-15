@@ -1,6 +1,7 @@
 {
   "name": "mcp-xray-cloud",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "private": true,
   "description": "MCP server for Xray Cloud (Jira) test management",
   "license": "MIT",
   "keywords": [
@@ -11,27 +12,42 @@
     "xray-cloud"
   ],
   "type": "module",
-  "main": "dist/index.js",
   "bin": {
     "mcp-xray-cloud": "dist/index.js"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
     "start": "node dist/index.js",
-    "dev": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:live": "npm run build && node scripts/live-smoke.mjs",
+    "schema:update": "node scripts/update-schema.mjs",
+    "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
+    "check": "npm run typecheck && npm run lint && npm run build && npm test"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1"
+    "@modelcontextprotocol/server": "^2.5.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "typescript": "^5.7.0",
-    "vitest": "^4.0.18"
+    "@biomejs/biome": "^2.6.11",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@types/node": "^22.20.8",
+    "@vitest/coverage-v8": "^5.1.2",
+    "graphql": "^17.1.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
