@@ -1,27 +1,31 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { XrayCloudClient } from "../client.js";
-import { str, textResult, errorResult } from "../helpers.js";
+import { str, textResult, errorResult, ANNOTATIONS, jqlQuote } from "../helpers.js";
 
 export function registerTestTools(server: McpServer, client: XrayCloudClient) {
-  server.tool(
+  server.registerTool(
     "list_tests",
-    "List tests in a project using JQL filtering",
     {
-      project_key: z.string().describe("Jira project key, e.g. OEP"),
-      labels: z.string().optional().describe("Comma-separated labels to filter"),
-      component: z.string().optional().describe("Component name to filter"),
-      limit: z.number().min(1).max(100).default(50).describe("Max results (1-100)"),
+      title: "List tests",
+      description: "List tests in a project using JQL filtering",
+      inputSchema: {
+        project_key: z.string().describe("Jira project key, e.g. OEP"),
+        labels: z.string().optional().describe("Comma-separated labels to filter"),
+        component: z.string().optional().describe("Component name to filter"),
+        limit: z.number().min(1).max(100).default(50).describe("Max results (1-100)"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ project_key, labels, component, limit }) => {
       try {
-        let jql = `project = "${project_key}" AND issuetype = "Test"`;
+        let jql = `project = ${jqlQuote(project_key)} AND issuetype = "Test"`;
         if (labels) {
-          const parts = labels.split(",").map((l) => `"${l.trim()}"`).join(", ");
+          const parts = labels.split(",").map((l) => jqlQuote(l.trim())).join(", ");
           jql += ` AND labels in (${parts})`;
         }
         if (component) {
-          jql += ` AND component = "${component}"`;
+          jql += ` AND component = ${jqlQuote(component)}`;
         }
 
         const data = await client.graphql<{
@@ -63,11 +67,15 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "get_test",
-    "Get detailed test information including steps",
     {
-      test_key: z.string().describe("Test issue key, e.g. OEP-123"),
+      title: "Get test",
+      description: "Get detailed test information including steps",
+      inputSchema: {
+        test_key: z.string().describe("Test issue key, e.g. OEP-123"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_key }) => {
       try {
@@ -99,11 +107,11 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
               }
             }
           }`,
-          { jql: `key = "${test_key}"` },
+          { jql: `key = ${jqlQuote(test_key)}` },
         );
 
         const test = data.getTests.results[0];
-        if (!test) return textResult(`Test ${test_key} not found.`);
+        if (!test) return errorResult(`Test ${test_key} not found.`);
 
         let md = `# ${str(test.jira.key)}: ${str(test.jira.summary)}\n\n`;
         md += `- **Type**: ${test.testType?.name ?? "Unknown"}\n`;
@@ -137,27 +145,31 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "create_test",
-    "Create a new test in Xray Cloud",
     {
-      project_key: z.string().describe("Target project key"),
-      summary: z.string().describe("Test title"),
-      description: z.string().optional().describe("Test description"),
-      test_type: z.enum(["Manual", "Cucumber", "Generic"]).default("Manual").describe("Test type"),
-      gherkin: z.string().optional().describe("Gherkin definition (for Cucumber type)"),
-      unstructured: z.string().optional().describe("Unstructured definition (for Generic type)"),
-      steps: z
-        .array(
-          z.object({
-            action: z.string().describe("What the tester does"),
-            data: z.string().optional().describe("Input data for the step"),
-            result: z.string().optional().describe("Expected result of the step"),
-          }),
-        )
-        .optional()
-        .describe("Ordered manual steps (Action/Data/Expected) — for Manual test type"),
-      labels: z.string().optional().describe("Comma-separated labels"),
+      title: "Create test",
+      description: "Create a new test in Xray Cloud",
+      inputSchema: {
+        project_key: z.string().describe("Target project key"),
+        summary: z.string().describe("Test title"),
+        description: z.string().optional().describe("Test description"),
+        test_type: z.enum(["Manual", "Cucumber", "Generic"]).default("Manual").describe("Test type"),
+        gherkin: z.string().optional().describe("Gherkin definition (for Cucumber type)"),
+        unstructured: z.string().optional().describe("Unstructured definition (for Generic type)"),
+        steps: z
+          .array(
+            z.object({
+              action: z.string().describe("What the tester does"),
+              data: z.string().optional().describe("Input data for the step"),
+              result: z.string().optional().describe("Expected result of the step"),
+            }),
+          )
+          .optional()
+          .describe("Ordered manual steps (Action/Data/Expected) — for Manual test type"),
+        labels: z.string().optional().describe("Comma-separated labels"),
+      },
+      annotations: ANNOTATIONS.additive,
     },
     async ({ project_key, summary, description, test_type, gherkin, unstructured, steps, labels }) => {
       try {
@@ -209,15 +221,19 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "update_test",
-    "Update an existing test",
     {
-      test_key: z.string().describe("Test issue key to update"),
-      summary: z.string().optional().describe("New summary"),
-      description: z.string().optional().describe("New description"),
-      labels: z.string().optional().describe("New comma-separated labels (replaces existing)"),
-      test_type: z.enum(["Manual", "Cucumber", "Generic"]).optional().describe("Change test type"),
+      title: "Update test",
+      description: "Update an existing test",
+      inputSchema: {
+        test_key: z.string().describe("Test issue key to update"),
+        summary: z.string().optional().describe("New summary"),
+        description: z.string().optional().describe("New description"),
+        labels: z.string().optional().describe("New comma-separated labels (replaces existing)"),
+        test_type: z.enum(["Manual", "Cucumber", "Generic"]).optional().describe("Change test type"),
+      },
+      annotations: ANNOTATIONS.overwrite,
     },
     async ({ test_key, summary, description, labels, test_type }) => {
       try {
@@ -230,11 +246,11 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
           getTests: { results: Array<{ issueId: string }> };
         }>(
           `query ($jql: String!) { getTests(jql: $jql, limit: 1) { results { issueId } } }`,
-          { jql: `key = "${test_key}"` },
+          { jql: `key = ${jqlQuote(test_key)}` },
         );
 
         const issueId = lookup.getTests.results[0]?.issueId;
-        if (!issueId) return textResult(`Test ${test_key} not found.`);
+        if (!issueId) return errorResult(`Test ${test_key} not found.`);
 
         if (test_type) {
           await client.graphql(
@@ -258,21 +274,25 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "add_test_steps",
-    "Append manual steps (Action/Data/Expected) to an existing Manual test. Use this to populate an empty test stub.",
     {
-      test_key: z.string().describe("Test issue key to populate, e.g. CLCWP-3468"),
-      steps: z
-        .array(
-          z.object({
-            action: z.string().describe("What the tester does"),
-            data: z.string().optional().describe("Input data for the step"),
-            result: z.string().optional().describe("Expected result of the step"),
-          }),
-        )
-        .min(1)
-        .describe("Ordered manual steps to append, in execution order"),
+      title: "Add test steps",
+      description: "Append manual steps (Action/Data/Expected) to an existing Manual test. Use this to populate an empty test stub.",
+      inputSchema: {
+        test_key: z.string().describe("Test issue key to populate, e.g. CLCWP-3468"),
+        steps: z
+          .array(
+            z.object({
+              action: z.string().describe("What the tester does"),
+              data: z.string().optional().describe("Input data for the step"),
+              result: z.string().optional().describe("Expected result of the step"),
+            }),
+          )
+          .min(1)
+          .describe("Ordered manual steps to append, in execution order"),
+      },
+      annotations: ANNOTATIONS.additive,
     },
     async ({ test_key, steps }) => {
       try {
@@ -282,11 +302,11 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
           `query ($jql: String!) {
             getTests(jql: $jql, limit: 1) { results { issueId testType { name } } }
           }`,
-          { jql: `key = "${test_key}"` },
+          { jql: `key = ${jqlQuote(test_key)}` },
         );
 
         const test = lookup.getTests.results[0];
-        if (!test) return textResult(`Test ${test_key} not found.`);
+        if (!test) return errorResult(`Test ${test_key} not found.`);
 
         let added = 0;
         for (const s of steps) {
@@ -311,15 +331,19 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "update_test_step",
-    "Update an existing step (action/data/result) in a test's definition. Step number is 1-based as shown by get_test.",
     {
-      test_key: z.string().describe("Test issue key, e.g. CLCWP-3103"),
-      step_number: z.number().min(1).describe("1-based step number to edit"),
-      action: z.string().optional().describe("New action text"),
-      data: z.string().optional().describe("New data text"),
-      result: z.string().optional().describe("New expected result text"),
+      title: "Update test step",
+      description: "Update an existing step (action/data/result) in a test's definition. Step number is 1-based as shown by get_test.",
+      inputSchema: {
+        test_key: z.string().describe("Test issue key, e.g. CLCWP-3103"),
+        step_number: z.number().min(1).describe("1-based step number to edit"),
+        action: z.string().optional().describe("New action text"),
+        data: z.string().optional().describe("New data text"),
+        result: z.string().optional().describe("New expected result text"),
+      },
+      annotations: ANNOTATIONS.overwrite,
     },
     async ({ test_key, step_number, action, data, result }) => {
       try {
@@ -327,19 +351,19 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
           getTests: { results: Array<{ steps: Array<{ id: string }> }> };
         }>(
           `query ($jql: String!) { getTests(jql: $jql, limit: 1) { results { steps { id } } } }`,
-          { jql: `key = "${test_key}"` },
+          { jql: `key = ${jqlQuote(test_key)}` },
         );
         const steps = lookup.getTests.results[0]?.steps;
-        if (!steps) return textResult(`Test ${test_key} not found.`);
+        if (!steps) return errorResult(`Test ${test_key} not found.`);
         const step = steps[step_number - 1];
-        if (!step) return textResult(`Step ${step_number} not found — test has ${steps.length} steps.`);
+        if (!step) return errorResult(`Step ${step_number} not found — test has ${steps.length} steps.`);
 
         const stepInput: Record<string, unknown> = {};
         if (action !== undefined) stepInput.action = action;
         if (data !== undefined) stepInput.data = data;
         if (result !== undefined) stepInput.result = result;
         if (!Object.keys(stepInput).length) {
-          return textResult("Provide at least one of action/data/result.");
+          return errorResult("Provide at least one of action/data/result.");
         }
 
         await client.graphql(

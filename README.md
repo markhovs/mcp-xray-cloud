@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/remynln/mcp-xray-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/remynln/mcp-xray-cloud/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-8A2BE2)](https://modelcontextprotocol.io)
 
@@ -34,7 +34,7 @@ npm run build
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 20+
 - An Xray Cloud API key pair ([how to generate](https://docs.getxray.app/display/XRAYCLOUD/Global+Settings%3A+API+Keys))
 
 ## Configuration
@@ -87,12 +87,16 @@ Add to your `.claude.json`:
 
 ## Tool Reference
 
+Every tool declares MCP [tool annotations](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool-annotations): `list_*`, `get_*` and `export_*` are read-only; tools that overwrite or reset existing data (`update_*`, `reset_test_run`, imports) are marked destructive, so clients can ask for confirmation before running them. Failures (API errors, unknown keys, invalid input) are returned with `isError: true`.
+
 ### Tests
 
 - **list_tests** — List tests with JQL filtering by project, labels, and component
 - **get_test** — Get full test details including steps and preconditions
 - **create_test** — Create Manual, Cucumber, or Generic tests
 - **update_test** — Update test type (Jira field updates require Jira REST API credentials)
+- **add_test_steps** — Append manual steps (Action/Data/Expected) to a Manual test
+- **update_test_step** — Edit one step of a test definition
 
 ### Test Plans
 
@@ -105,11 +109,24 @@ Add to your `.claude.json`:
 
 - **list_test_executions** — List test executions in a project
 - **get_test_execution** — Get execution details with test run statuses
-- **create_test_execution** — Create an execution, optionally linked to a test plan
+- **create_test_execution** — Create an execution, optionally linked to a test plan and pre-filled with tests
+- **add_tests_to_test_execution** — Add existing tests to an execution (creates their runs)
+
+### Test Sets
+
+- **list_test_sets** — List test sets in a project
+- **get_test_set** — Get test set details with associated tests
+- **add_tests_to_test_set** — Associate tests with a test set
 
 ### Test Runs
 
+- **get_test_run** — Get a run's id, overall status, and per-step status/actual results
 - **update_test_run_status** — Set a test run to PASSED, FAILED, TODO, EXECUTING, or ABORTED
+- **update_test_run_step** — Set a step's status, comment, actual result, defects, and evidence
+- **update_test_run** — Set run-level comment, assignee, executor, and start/finish times
+- **add_evidence_to_test_run** — Attach run-level evidence (base64 or local file paths)
+- **add_defects_to_test_run** — Link defects to the whole run
+- **reset_test_run** — Re-sync a run's steps with the current test definition (clears entered results)
 
 ### Import Results
 

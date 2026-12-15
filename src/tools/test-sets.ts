@@ -1,15 +1,19 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { XrayCloudClient } from "../client.js";
-import { str, textResult, errorResult } from "../helpers.js";
+import { str, textResult, errorResult, ANNOTATIONS, jqlQuote, jqlKeyIn } from "../helpers.js";
 
 export function registerTestSetTools(server: McpServer, client: XrayCloudClient) {
-  server.tool(
+  server.registerTool(
     "list_test_sets",
-    "List test sets in a project",
     {
-      project_key: z.string().describe("Jira project key"),
-      limit: z.number().min(1).max(100).default(50).describe("Max results"),
+      title: "List test sets",
+      description: "List test sets in a project",
+      inputSchema: {
+        project_key: z.string().describe("Jira project key"),
+        limit: z.number().min(1).max(100).default(50).describe("Max results"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ project_key, limit }) => {
       try {
@@ -31,7 +35,7 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
               }
             }
           }`,
-          { jql: `project = "${project_key}"`, limit },
+          { jql: `project = ${jqlQuote(project_key)}`, limit },
         );
 
         const sets = data.getTestSets.results;
@@ -49,11 +53,15 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "get_test_set",
-    "Get test set details with associated tests",
     {
-      test_set_key: z.string().describe("Test set issue key"),
+      title: "Get test set",
+      description: "Get test set details with associated tests",
+      inputSchema: {
+        test_set_key: z.string().describe("Test set issue key"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_set_key }) => {
       try {
@@ -87,11 +95,11 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
               }
             }
           }`,
-          { jql: `key = "${test_set_key}"` },
+          { jql: `key = ${jqlQuote(test_set_key)}` },
         );
 
         const set = data.getTestSets.results[0];
-        if (!set) return textResult(`Test set ${test_set_key} not found.`);
+        if (!set) return errorResult(`Test set ${test_set_key} not found.`);
 
         let md = `# ${str(set.jira.key)}: ${str(set.jira.summary)}\n\n`;
         md += `- **Status**: ${str(set.jira.status)}\n`;
@@ -111,15 +119,19 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "add_tests_to_test_set",
-    "Associate one or more existing tests with a test set",
     {
-      test_set_key: z.string().describe("Test set issue key, e.g. CLCWP-1541"),
-      test_keys: z
-        .array(z.string())
-        .min(1)
-        .describe("Test issue keys to add to the set, e.g. [\"CLCWP-3103\"]"),
+      title: "Add tests to test set",
+      description: "Associate one or more existing tests with a test set",
+      inputSchema: {
+        test_set_key: z.string().describe("Test set issue key, e.g. CLCWP-1541"),
+        test_keys: z
+          .array(z.string())
+          .min(1)
+          .describe("Test issue keys to add to the set, e.g. [\"CLCWP-3103\"]"),
+      },
+      annotations: ANNOTATIONS.additiveIdempotent,
     },
     async ({ test_set_key, test_keys }) => {
       try {
@@ -127,12 +139,12 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
           getTestSets: { results: Array<{ issueId: string }> };
         }>(
           `query ($jql: String!) { getTestSets(jql: $jql, limit: 1) { results { issueId } } }`,
-          { jql: `key = "${test_set_key}"` },
+          { jql: `key = ${jqlQuote(test_set_key)}` },
         );
         const setIssueId = setLookup.getTestSets.results[0]?.issueId;
-        if (!setIssueId) return textResult(`Test set ${test_set_key} not found.`);
+        if (!setIssueId) return errorResult(`Test set ${test_set_key} not found.`);
 
-        const jql = `key in (${test_keys.map((k) => `"${k}"`).join(", ")})`;
+        const jql = jqlKeyIn(test_keys);
         const testsLookup = await client.graphql<{
           getTests: { results: Array<{ issueId: string; jira: { key: string } }> };
         }>(
@@ -142,7 +154,7 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
           { jql, limit: test_keys.length },
         );
         const testIssueIds = testsLookup.getTests.results.map((t) => t.issueId);
-        if (!testIssueIds.length) return textResult(`None of the tests were found: ${test_keys.join(", ")}`);
+        if (!testIssueIds.length) return errorResult(`None of the tests were found: ${test_keys.join(", ")}`);
 
         const data = await client.graphql<{
           addTestsToTestSet: { addedTests: string[]; warning: string };

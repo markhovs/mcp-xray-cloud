@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { XrayCloudClient } from "./client.js";
@@ -11,11 +12,16 @@ import { registerTestRunTools } from "./tools/test-runs.js";
 import { registerImportTools } from "./tools/imports.js";
 import { registerExportTools } from "./tools/exports.js";
 
+// Single source of truth for the server version: package.json (one level above dist/).
+const { version } = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
+
 const client = new XrayCloudClient();
 
 const server = new McpServer({
   name: "mcp-xray-cloud",
-  version: "1.0.0",
+  version,
 });
 
 registerTestTools(server, client);

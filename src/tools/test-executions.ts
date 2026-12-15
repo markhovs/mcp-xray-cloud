@@ -1,15 +1,19 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { XrayCloudClient } from "../client.js";
-import { str, textResult, errorResult } from "../helpers.js";
+import { str, textResult, errorResult, ANNOTATIONS, jqlQuote, jqlKeyIn } from "../helpers.js";
 
 export function registerTestExecutionTools(server: McpServer, client: XrayCloudClient) {
-  server.tool(
+  server.registerTool(
     "list_test_executions",
-    "List test executions in a project",
     {
-      project_key: z.string().describe("Jira project key"),
-      limit: z.number().min(1).max(100).default(50).describe("Max results"),
+      title: "List test executions",
+      description: "List test executions in a project",
+      inputSchema: {
+        project_key: z.string().describe("Jira project key"),
+        limit: z.number().min(1).max(100).default(50).describe("Max results"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ project_key, limit }) => {
       try {
@@ -31,7 +35,7 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
               }
             }
           }`,
-          { jql: `project = "${project_key}"`, limit },
+          { jql: `project = ${jqlQuote(project_key)}`, limit },
         );
 
         const execs = data.getTestExecutions.results;
@@ -49,11 +53,15 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
     },
   );
 
-  server.tool(
+  server.registerTool(
     "get_test_execution",
-    "Get test execution details with test runs",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
+      title: "Get test execution",
+      description: "Get test execution details with test runs",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_execution_key }) => {
       try {
@@ -99,11 +107,11 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
               }
             }
           }`,
-          { jql: `key = "${test_execution_key}"` },
+          { jql: `key = ${jqlQuote(test_execution_key)}` },
         );
 
         const exec = data.getTestExecutions.results[0];
-        if (!exec) return textResult(`Test execution ${test_execution_key} not found.`);
+        if (!exec) return errorResult(`Test execution ${test_execution_key} not found.`);
 
         let md = `# ${str(exec.jira.key)}: ${str(exec.jira.summary)}\n\n`;
         md += `- **Status**: ${str(exec.jira.status)}\n`;
@@ -126,19 +134,23 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
     },
   );
 
-  server.tool(
+  server.registerTool(
     "create_test_execution",
-    "Create a new test execution",
     {
-      project_key: z.string().describe("Target project key"),
-      summary: z.string().describe("Execution title"),
-      description: z.string().optional().describe("Description"),
-      test_plan_key: z.string().optional().describe("Associate with test plan"),
-      test_environments: z.string().optional().describe("Comma-separated test environments, e.g. stage"),
-      test_keys: z
-        .array(z.string())
-        .optional()
-        .describe("Test issue keys to include in the execution, e.g. [\"CLCWP-3103\"]"),
+      title: "Create test execution",
+      description: "Create a new test execution",
+      inputSchema: {
+        project_key: z.string().describe("Target project key"),
+        summary: z.string().describe("Execution title"),
+        description: z.string().optional().describe("Description"),
+        test_plan_key: z.string().optional().describe("Associate with test plan"),
+        test_environments: z.string().optional().describe("Comma-separated test environments, e.g. stage"),
+        test_keys: z
+          .array(z.string())
+          .optional()
+          .describe("Test issue keys to include in the execution, e.g. [\"CLCWP-3103\"]"),
+      },
+      annotations: ANNOTATIONS.additive,
     },
     async ({ project_key, summary, description, test_plan_key, test_environments, test_keys }) => {
       try {
@@ -158,7 +170,7 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
             getTestPlans: { results: Array<{ issueId: string }> };
           }>(
             `query ($jql: String!) { getTestPlans(jql: $jql, limit: 1) { results { issueId } } }`,
-            { jql: `key = "${test_plan_key}"` },
+            { jql: `key = ${jqlQuote(test_plan_key)}` },
           );
           if (lookup.getTestPlans.results[0]) {
             variables.testPlanId = lookup.getTestPlans.results[0].issueId;
@@ -168,7 +180,7 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
         }
 
         if (test_keys?.length) {
-          const jql = `key in (${test_keys.map((k) => `"${k}"`).join(", ")})`;
+          const jql = jqlKeyIn(test_keys);
           const lookup = await client.graphql<{
             getTests: { results: Array<{ issueId: string }> };
           }>(
@@ -217,12 +229,16 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
     },
   );
 
-  server.tool(
+  server.registerTool(
     "add_tests_to_test_execution",
-    "Add existing tests to an existing test execution (creates their test runs)",
     {
-      test_execution_key: z.string().describe("Test execution issue key, e.g. CLCWP-3641"),
-      test_keys: z.array(z.string()).min(1).describe("Test issue keys to add, e.g. [\"CLCWP-3103\"]"),
+      title: "Add tests to test execution",
+      description: "Add existing tests to an existing test execution (creates their test runs)",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key, e.g. CLCWP-3641"),
+        test_keys: z.array(z.string()).min(1).describe("Test issue keys to add, e.g. [\"CLCWP-3103\"]"),
+      },
+      annotations: ANNOTATIONS.additiveIdempotent,
     },
     async ({ test_execution_key, test_keys }) => {
       try {
@@ -230,12 +246,12 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
           getTestExecutions: { results: Array<{ issueId: string }> };
         }>(
           `query ($jql: String!) { getTestExecutions(jql: $jql, limit: 1) { results { issueId } } }`,
-          { jql: `key = "${test_execution_key}"` },
+          { jql: `key = ${jqlQuote(test_execution_key)}` },
         );
         const execIssueId = execLookup.getTestExecutions.results[0]?.issueId;
-        if (!execIssueId) return textResult(`Test execution ${test_execution_key} not found.`);
+        if (!execIssueId) return errorResult(`Test execution ${test_execution_key} not found.`);
 
-        const jql = `key in (${test_keys.map((k) => `"${k}"`).join(", ")})`;
+        const jql = jqlKeyIn(test_keys);
         const testsLookup = await client.graphql<{
           getTests: { results: Array<{ issueId: string }> };
         }>(
@@ -243,7 +259,7 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
           { jql, limit: test_keys.length },
         );
         const testIssueIds = testsLookup.getTests.results.map((t) => t.issueId);
-        if (!testIssueIds.length) return textResult(`None of the tests were found: ${test_keys.join(", ")}`);
+        if (!testIssueIds.length) return errorResult(`None of the tests were found: ${test_keys.join(", ")}`);
 
         const data = await client.graphql<{
           addTestsToTestExecution: { addedTests: string[]; warning: string };

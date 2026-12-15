@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { str, textResult, errorResult } from "../helpers.js";
+import { str, textResult, errorResult, jqlQuote, jqlKeyIn } from "../helpers.js";
 
 describe("str", () => {
   it("returns empty string for null and undefined", () => {
@@ -63,6 +63,7 @@ describe("errorResult", () => {
   it("formats Error instances", () => {
     const result = errorResult(new Error("something broke"));
     expect(result.content[0].text).toBe("Error: something broke");
+    expect(result.isError).toBe(true);
   });
 
   it("formats string errors", () => {
@@ -73,5 +74,21 @@ describe("errorResult", () => {
   it("formats non-string non-Error values", () => {
     const result = errorResult(404);
     expect(result.content[0].text).toBe("Error: 404");
+  });
+});
+
+describe("jqlQuote", () => {
+  it("wraps plain values in double quotes", () => {
+    expect(jqlQuote("OEP-1")).toBe('"OEP-1"');
+  });
+
+  it("escapes double quotes and backslashes", () => {
+    expect(jqlQuote('a"b\\c')).toBe('"a\\"b\\\\c"');
+  });
+});
+
+describe("jqlKeyIn", () => {
+  it("builds a key-in clause", () => {
+    expect(jqlKeyIn(["OEP-1", "OEP-2"])).toBe('key in ("OEP-1", "OEP-2")');
   });
 });

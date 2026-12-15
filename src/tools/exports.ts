@@ -1,17 +1,21 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { XrayCloudClient } from "../client.js";
-import { textResult, errorResult } from "../helpers.js";
+import { textResult, errorResult, ANNOTATIONS } from "../helpers.js";
 
 export function registerExportTools(server: McpServer, client: XrayCloudClient) {
-  server.tool(
+  server.registerTool(
     "export_cucumber_features",
-    "Export Cucumber feature files from Xray tests",
     {
-      test_keys: z
-        .string()
-        .optional()
-        .describe("Comma-separated test keys (exports all if omitted)"),
+      title: "Export Cucumber features",
+      description: "Export Cucumber feature files from Xray tests",
+      inputSchema: {
+        test_keys: z
+          .string()
+          .optional()
+          .describe("Comma-separated test keys (exports all if omitted)"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_keys }) => {
       try {

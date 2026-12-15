@@ -3,7 +3,7 @@ import { basename, extname } from "path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { XrayCloudClient } from "../client.js";
-import { textResult, errorResult } from "../helpers.js";
+import { textResult, errorResult, ANNOTATIONS, jqlQuote } from "../helpers.js";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".json": "application/json",
@@ -70,7 +70,7 @@ async function findRun(
         }
       }
     }`,
-    { jql: `key = "${executionKey}"` },
+    { jql: `key = ${jqlQuote(executionKey)}` },
   );
 
   const exec = data.getTestExecutions.results[0];
@@ -91,17 +91,21 @@ const evidenceSchema = z
   .describe("Evidence attachments (base64)");
 
 export function registerTestRunTools(server: McpServer, client: XrayCloudClient) {
-  server.tool(
+  server.registerTool(
     "get_test_run",
-    "Get a test run within an execution: its run id, overall status, and each step's id + per-step status/actual result. Use this to find step ids before updating steps.",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
-      test_key: z.string().describe("Test issue key"),
+      title: "Get test run",
+      description: "Get a test run within an execution: its run id, overall status, and each step's id + per-step status/actual result. Use this to find step ids before updating steps.",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+        test_key: z.string().describe("Test issue key"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_execution_key, test_key }) => {
       try {
         const { run, error } = await findRun(client, test_execution_key, test_key);
-        if (error) return textResult(error);
+        if (error) return errorResult(error);
 
         let md = `# Test run: ${test_key} in ${test_execution_key}\n`;
         md += `- runId: ${run!.id}\n- Overall status: ${run!.status?.name ?? "?"}\n\n`;
@@ -119,19 +123,23 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "update_test_run_status",
-    "Update the overall status (and optional comment) of a test run within a test execution",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
-      test_key: z.string().describe("Test issue key"),
-      status: z.enum(["PASSED", "FAILED", "TODO", "EXECUTING", "ABORTED"]).describe("New overall status"),
-      comment: z.string().optional().describe("Run-level comment"),
+      title: "Update test run status",
+      description: "Update the overall status (and optional comment) of a test run within a test execution",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+        test_key: z.string().describe("Test issue key"),
+        status: z.enum(["PASSED", "FAILED", "TODO", "EXECUTING", "ABORTED"]).describe("New overall status"),
+        comment: z.string().optional().describe("Run-level comment"),
+      },
+      annotations: ANNOTATIONS.overwrite,
     },
     async ({ test_execution_key, test_key, status, comment }) => {
       try {
         const { run, error } = await findRun(client, test_execution_key, test_key);
-        if (error) return textResult(error);
+        if (error) return errorResult(error);
 
         await client.graphql(
           `mutation ($id: String!, $status: String!) { updateTestRunStatus(id: $id, status: $status) }`,
@@ -152,37 +160,41 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "update_test_run_step",
-    "Update one step of a test run: any of status, comment, actual result, linked defects, and evidence (one call sets all provided fields).",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
-      test_key: z.string().describe("Test issue key"),
-      step_number: z
-        .number()
-        .min(1)
-        .describe("1-based step number as shown in the test case / get_test_run"),
-      status: z.string().optional().describe("Step status, e.g. PASSED, FAILED, TODO, EXECUTING"),
-      comment: z.string().optional().describe("Step comment"),
-      actual_result: z.string().optional().describe("Observed actual result for this step"),
-      defect_keys: z
-        .array(z.string())
-        .optional()
-        .describe("Defect issue keys to link to this step, e.g. [\"CLCWP-9999\"]"),
-      evidence: evidenceSchema.optional(),
-      evidence_paths: z
-        .array(z.string())
-        .optional()
-        .describe("Local file paths to attach as evidence; the server reads & base64-encodes them, e.g. [\"/tmp/cwp_step1_resp.json\"]"),
+      title: "Update test run step",
+      description: "Update one step of a test run: any of status, comment, actual result, linked defects, and evidence (one call sets all provided fields).",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+        test_key: z.string().describe("Test issue key"),
+        step_number: z
+          .number()
+          .min(1)
+          .describe("1-based step number as shown in the test case / get_test_run"),
+        status: z.string().optional().describe("Step status, e.g. PASSED, FAILED, TODO, EXECUTING"),
+        comment: z.string().optional().describe("Step comment"),
+        actual_result: z.string().optional().describe("Observed actual result for this step"),
+        defect_keys: z
+          .array(z.string())
+          .optional()
+          .describe("Defect issue keys to link to this step, e.g. [\"CLCWP-9999\"]"),
+        evidence: evidenceSchema.optional(),
+        evidence_paths: z
+          .array(z.string())
+          .optional()
+          .describe("Local file paths to attach as evidence; the server reads & base64-encodes them, e.g. [\"/tmp/cwp_step1_resp.json\"]"),
+      },
+      annotations: ANNOTATIONS.destructive,
     },
     async ({ test_execution_key, test_key, step_number, status, comment, actual_result, defect_keys, evidence, evidence_paths }) => {
       try {
         const { run, error } = await findRun(client, test_execution_key, test_key);
-        if (error) return textResult(error);
+        if (error) return errorResult(error);
 
         const step = run!.steps[step_number - 1];
         if (!step) {
-          return textResult(`Step ${step_number} not found — run has ${run!.steps.length} steps.`);
+          return errorResult(`Step ${step_number} not found — run has ${run!.steps.length} steps.`);
         }
 
         const updateData: Record<string, unknown> = {};
@@ -198,7 +210,7 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
           updateData.evidence = { add: stepEvidence };
         }
         if (!Object.keys(updateData).length) {
-          return textResult("Nothing to update — provide at least one of status/comment/actual_result/defect_keys/evidence.");
+          return errorResult("Nothing to update — provide at least one of status/comment/actual_result/defect_keys/evidence.");
         }
 
         const data = await client.graphql<{
@@ -225,22 +237,26 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "update_test_run",
-    "Update run-level fields: comment, assignee, executor, and started/finished timestamps (ISO 8601).",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
-      test_key: z.string().describe("Test issue key"),
-      comment: z.string().optional().describe("Run-level comment"),
-      assignee_id: z.string().optional().describe("Atlassian accountId to assign the run to"),
-      executed_by_id: z.string().optional().describe("Atlassian accountId of the executor"),
-      started_on: z.string().optional().describe("ISO 8601 start timestamp"),
-      finished_on: z.string().optional().describe("ISO 8601 finish timestamp"),
+      title: "Update test run",
+      description: "Update run-level fields: comment, assignee, executor, and started/finished timestamps (ISO 8601).",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+        test_key: z.string().describe("Test issue key"),
+        comment: z.string().optional().describe("Run-level comment"),
+        assignee_id: z.string().optional().describe("Atlassian accountId to assign the run to"),
+        executed_by_id: z.string().optional().describe("Atlassian accountId of the executor"),
+        started_on: z.string().optional().describe("ISO 8601 start timestamp"),
+        finished_on: z.string().optional().describe("ISO 8601 finish timestamp"),
+      },
+      annotations: ANNOTATIONS.overwrite,
     },
     async ({ test_execution_key, test_key, comment, assignee_id, executed_by_id, started_on, finished_on }) => {
       try {
         const { run, error } = await findRun(client, test_execution_key, test_key);
-        if (error) return textResult(error);
+        if (error) return errorResult(error);
 
         const args: string[] = ["$id: String!"];
         const uses: string[] = ["id: $id"];
@@ -258,7 +274,7 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
         add("finishedOn", "String", finished_on);
 
         if (uses.length === 1) {
-          return textResult("Nothing to update — provide at least one field.");
+          return errorResult("Nothing to update — provide at least one field.");
         }
 
         await client.graphql(
@@ -274,29 +290,33 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "add_evidence_to_test_run",
-    "Attach run-level evidence (base64 files) to a test run.",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
-      test_key: z.string().describe("Test issue key"),
-      evidence: evidenceSchema.optional(),
-      evidence_paths: z
-        .array(z.string())
-        .optional()
-        .describe("Local file paths to attach as evidence; the server reads & base64-encodes them"),
+      title: "Add evidence to test run",
+      description: "Attach run-level evidence (base64 files) to a test run.",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+        test_key: z.string().describe("Test issue key"),
+        evidence: evidenceSchema.optional(),
+        evidence_paths: z
+          .array(z.string())
+          .optional()
+          .describe("Local file paths to attach as evidence; the server reads & base64-encodes them"),
+      },
+      annotations: ANNOTATIONS.additive,
     },
     async ({ test_execution_key, test_key, evidence, evidence_paths }) => {
       try {
         const { run, error } = await findRun(client, test_execution_key, test_key);
-        if (error) return textResult(error);
+        if (error) return errorResult(error);
 
         const allEvidence = [
           ...(evidence?.map((e) => ({ filename: e.filename, mimeType: e.mime_type, data: e.data })) ?? []),
           ...(evidence_paths?.length ? filesToEvidence(evidence_paths) : []),
         ];
         if (!allEvidence.length) {
-          return textResult("Provide at least one of evidence or evidence_paths.");
+          return errorResult("Provide at least one of evidence or evidence_paths.");
         }
 
         await client.graphql(
@@ -312,18 +332,22 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "add_defects_to_test_run",
-    "Link defect issues to the whole test run (not a specific step).",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
-      test_key: z.string().describe("Test issue key"),
-      defect_keys: z.array(z.string()).min(1).describe("Defect issue keys, e.g. [\"CLCWP-9999\"]"),
+      title: "Add defects to test run",
+      description: "Link defect issues to the whole test run (not a specific step).",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+        test_key: z.string().describe("Test issue key"),
+        defect_keys: z.array(z.string()).min(1).describe("Defect issue keys, e.g. [\"CLCWP-9999\"]"),
+      },
+      annotations: ANNOTATIONS.additiveIdempotent,
     },
     async ({ test_execution_key, test_key, defect_keys }) => {
       try {
         const { run, error } = await findRun(client, test_execution_key, test_key);
-        if (error) return textResult(error);
+        if (error) return errorResult(error);
 
         const data = await client.graphql<{
           addDefectsToTestRun: { addedDefects: string[]; warnings: string[] };
@@ -341,17 +365,21 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
     },
   );
 
-  server.tool(
+  server.registerTool(
     "reset_test_run",
-    "Reset a test run so its steps re-sync with the current test definition (use after the test's steps were changed). Clears any results already entered on the run.",
     {
-      test_execution_key: z.string().describe("Test execution issue key"),
-      test_key: z.string().describe("Test issue key"),
+      title: "Reset test run",
+      description: "Reset a test run so its steps re-sync with the current test definition (use after the test's steps were changed). Clears any results already entered on the run.",
+      inputSchema: {
+        test_execution_key: z.string().describe("Test execution issue key"),
+        test_key: z.string().describe("Test issue key"),
+      },
+      annotations: ANNOTATIONS.overwrite,
     },
     async ({ test_execution_key, test_key }) => {
       try {
         const { run, error } = await findRun(client, test_execution_key, test_key);
-        if (error) return textResult(error);
+        if (error) return errorResult(error);
 
         await client.graphql(`mutation ($id: String!) { resetTestRun(id: $id) }`, { id: run!.id });
         return textResult(

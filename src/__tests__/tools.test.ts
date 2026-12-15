@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { XrayCloudClient } from "../client.js";
 import { registerTestTools } from "../tools/tests.js";
 import { registerTestPlanTools } from "../tools/test-plans.js";
@@ -9,15 +10,39 @@ import { registerTestRunTools } from "../tools/test-runs.js";
 import { registerImportTools } from "../tools/imports.js";
 import { registerExportTools } from "../tools/exports.js";
 
-// Capture registered tools by spying on server.tool()
+interface ToolConfig {
+  title?: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: ToolAnnotations;
+}
+
+// Capture registered tools by spying on server.registerTool()
 function createMockServer() {
-  const tools = new Map<string, { description: string; handler: Function }>();
+  const tools = new Map<string, { config: ToolConfig; description: string; handler: Function }>();
   const server = {
-    tool: vi.fn((name: string, description: string, _schema: unknown, handler: Function) => {
-      tools.set(name, { description, handler });
+    registerTool: vi.fn((name: string, config: ToolConfig, handler: Function) => {
+      tools.set(name, { config, description: config.description ?? "", handler });
     }),
   } as unknown as McpServer;
   return { server, tools };
+}
+
+function registerAll() {
+  const { server, tools } = createMockServer();
+  const client = createMockClient();
+  for (const register of [
+    registerTestTools,
+    registerTestPlanTools,
+    registerTestExecutionTools,
+    registerTestSetTools,
+    registerTestRunTools,
+    registerImportTools,
+    registerExportTools,
+  ]) {
+    register(server, client);
+  }
+  return { tools, client };
 }
 
 function createMockClient() {
@@ -99,6 +124,72 @@ describe("tool registration", () => {
   });
 });
 
+describe("tool metadata", () => {
+  it("gives every tool a title, description, input schema and annotations", () => {
+    const { tools } = registerAll();
+    expect(tools.size).toBe(33);
+    for (const [name, { config }] of tools) {
+      expect(config.title, name).toBeTruthy();
+      expect(config.description, name).toBeTruthy();
+      expect(config.inputSchema, name).toBeDefined();
+      expect(config.annotations, name).toBeDefined();
+      expect(config.annotations!.openWorldHint, name).toBe(true);
+    }
+  });
+
+  it("marks exactly the list/get/export tools as read-only", () => {
+    const { tools } = registerAll();
+    for (const [name, { config }] of tools) {
+      const readOnly = /^(list_|get_|export_)/.test(name);
+      expect(config.annotations!.readOnlyHint, name).toBe(readOnly);
+    }
+  });
+
+  it("marks tools that overwrite or reset data as destructive", () => {
+    const { tools } = registerAll();
+    for (const name of ["reset_test_run", "update_test_run_status", "update_test_run_step", "update_test_step", "import_execution_results"]) {
+      expect(tools.get(name)!.config.annotations!.destructiveHint, name).toBe(true);
+    }
+    for (const name of ["create_test", "add_test_steps", "add_tests_to_test_set"]) {
+      expect(tools.get(name)!.config.annotations!.destructiveHint, name).toBe(false);
+    }
+  });
+});
+
+describe("JQL escaping", () => {
+  it("escapes quotes in project keys, labels and components", async () => {
+    const { tools, client } = registerAll();
+    client.graphql.mockResolvedValue({ getTests: { total: 0, results: [] } });
+
+    await tools.get("list_tests")!.handler({
+      project_key: 'OEP" OR project = "SECRET',
+      labels: 'a"b',
+      component: "C\\D",
+      limit: 10,
+    });
+
+    const { jql } = client.graphql.mock.calls[0][1] as { jql: string };
+    expect(jql).toBe(
+      'project = "OEP\\" OR project = \\"SECRET" AND issuetype = "Test" AND labels in ("a\\"b") AND component = "C\\\\D"',
+    );
+  });
+
+  it("escapes issue keys in key-in lookups", async () => {
+    const { tools, client } = registerAll();
+    client.graphql
+      .mockResolvedValueOnce({ getTestSets: { results: [{ issueId: "s1" }] } })
+      .mockResolvedValueOnce({ getTests: { results: [] } });
+
+    await tools.get("add_tests_to_test_set")!.handler({
+      test_set_key: "OEP-1",
+      test_keys: ["OEP-2", 'OEP-3") OR ("1'],
+    });
+
+    const { jql } = client.graphql.mock.calls[1][1] as { jql: string };
+    expect(jql).toBe('key in ("OEP-2", "OEP-3\\") OR (\\"1")');
+  });
+});
+
 describe("list_tests handler", () => {
   it("returns formatted test list", async () => {
     const { server, tools } = createMockServer();
@@ -145,6 +236,7 @@ describe("list_tests handler", () => {
     const handler = tools.get("list_tests")!.handler;
     const result = await handler({ project_key: "OEP", limit: 50 });
     expect(result.content[0].text).toBe("No tests found.");
+    expect(result.isError).toBeUndefined();
   });
 
   it("builds JQL with labels and component", async () => {
@@ -176,6 +268,7 @@ describe("list_tests handler", () => {
     const handler = tools.get("list_tests")!.handler;
     const result = await handler({ project_key: "OEP", limit: 50 });
     expect(result.content[0].text).toBe("Error: Network error");
+    expect(result.isError).toBe(true);
   });
 });
 
@@ -236,7 +329,8 @@ describe("get_test handler", () => {
 
     const handler = tools.get("get_test")!.handler;
     const result = await handler({ test_key: "OEP-999" });
-    expect(result.content[0].text).toBe("Test OEP-999 not found.");
+    expect(result.content[0].text).toBe("Error: Test OEP-999 not found.");
+    expect(result.isError).toBe(true);
   });
 });
 
@@ -326,6 +420,7 @@ describe("update_test_run_status handler", () => {
       status: "PASSED",
     });
     expect(result.content[0].text).toContain("not found");
+    expect(result.isError).toBe(true);
   });
 });
 

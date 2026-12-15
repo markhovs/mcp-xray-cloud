@@ -1,15 +1,19 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { XrayCloudClient } from "../client.js";
-import { str, textResult, errorResult } from "../helpers.js";
+import { str, textResult, errorResult, ANNOTATIONS, jqlQuote, jqlKeyIn } from "../helpers.js";
 
 export function registerTestPlanTools(server: McpServer, client: XrayCloudClient) {
-  server.tool(
+  server.registerTool(
     "list_test_plans",
-    "List test plans in a project",
     {
-      project_key: z.string().describe("Jira project key"),
-      limit: z.number().min(1).max(100).default(50).describe("Max results"),
+      title: "List test plans",
+      description: "List test plans in a project",
+      inputSchema: {
+        project_key: z.string().describe("Jira project key"),
+        limit: z.number().min(1).max(100).default(50).describe("Max results"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ project_key, limit }) => {
       try {
@@ -31,7 +35,7 @@ export function registerTestPlanTools(server: McpServer, client: XrayCloudClient
               }
             }
           }`,
-          { jql: `project = "${project_key}"`, limit },
+          { jql: `project = ${jqlQuote(project_key)}`, limit },
         );
 
         const plans = data.getTestPlans.results;
@@ -49,11 +53,15 @@ export function registerTestPlanTools(server: McpServer, client: XrayCloudClient
     },
   );
 
-  server.tool(
+  server.registerTool(
     "get_test_plan",
-    "Get test plan details with associated tests",
     {
-      test_plan_key: z.string().describe("Test plan issue key"),
+      title: "Get test plan",
+      description: "Get test plan details with associated tests",
+      inputSchema: {
+        test_plan_key: z.string().describe("Test plan issue key"),
+      },
+      annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_plan_key }) => {
       try {
@@ -87,11 +95,11 @@ export function registerTestPlanTools(server: McpServer, client: XrayCloudClient
               }
             }
           }`,
-          { jql: `key = "${test_plan_key}"` },
+          { jql: `key = ${jqlQuote(test_plan_key)}` },
         );
 
         const plan = data.getTestPlans.results[0];
-        if (!plan) return textResult(`Test plan ${test_plan_key} not found.`);
+        if (!plan) return errorResult(`Test plan ${test_plan_key} not found.`);
 
         let md = `# ${str(plan.jira.key)}: ${str(plan.jira.summary)}\n\n`;
         md += `- **Status**: ${str(plan.jira.status)}\n`;
@@ -113,13 +121,17 @@ export function registerTestPlanTools(server: McpServer, client: XrayCloudClient
     },
   );
 
-  server.tool(
+  server.registerTool(
     "create_test_plan",
-    "Create a new test plan",
     {
-      project_key: z.string().describe("Target project key"),
-      summary: z.string().describe("Test plan title"),
-      description: z.string().optional().describe("Description"),
+      title: "Create test plan",
+      description: "Create a new test plan",
+      inputSchema: {
+        project_key: z.string().describe("Target project key"),
+        summary: z.string().describe("Test plan title"),
+        description: z.string().optional().describe("Description"),
+      },
+      annotations: ANNOTATIONS.additive,
     },
     async ({ project_key, summary, description }) => {
       try {
@@ -152,12 +164,16 @@ export function registerTestPlanTools(server: McpServer, client: XrayCloudClient
     },
   );
 
-  server.tool(
+  server.registerTool(
     "add_tests_to_test_plan",
-    "Add tests to an existing test plan",
     {
-      test_plan_key: z.string().describe("Test plan issue key"),
-      test_keys: z.string().describe("Comma-separated test issue keys"),
+      title: "Add tests to test plan",
+      description: "Add tests to an existing test plan",
+      inputSchema: {
+        test_plan_key: z.string().describe("Test plan issue key"),
+        test_keys: z.string().describe("Comma-separated test issue keys"),
+      },
+      annotations: ANNOTATIONS.additiveIdempotent,
     },
     async ({ test_plan_key, test_keys }) => {
       try {
@@ -165,13 +181,13 @@ export function registerTestPlanTools(server: McpServer, client: XrayCloudClient
           getTestPlans: { results: Array<{ issueId: string }> };
         }>(
           `query ($jql: String!) { getTestPlans(jql: $jql, limit: 1) { results { issueId } } }`,
-          { jql: `key = "${test_plan_key}"` },
+          { jql: `key = ${jqlQuote(test_plan_key)}` },
         );
         const planId = lookup.getTestPlans.results[0]?.issueId;
-        if (!planId) return textResult(`Test plan ${test_plan_key} not found.`);
+        if (!planId) return errorResult(`Test plan ${test_plan_key} not found.`);
 
         const keys = test_keys.split(",").map((k) => k.trim());
-        const jql = keys.map((k) => `key = "${k}"`).join(" OR ");
+        const jql = jqlKeyIn(keys);
         const testsLookup = await client.graphql<{
           getTests: { results: Array<{ issueId: string; jira: { key: string } }> };
         }>(
@@ -182,7 +198,7 @@ export function registerTestPlanTools(server: McpServer, client: XrayCloudClient
         );
 
         const testIds = testsLookup.getTests.results.map((t) => t.issueId);
-        if (!testIds.length) return textResult("No matching tests found.");
+        if (!testIds.length) return errorResult("No matching tests found.");
 
         await client.graphql(
           `mutation ($issueId: String!, $testIssueIds: [String!]!) {
