@@ -2,9 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { XrayCloudClient } from "../client.js";
 import { ANNOTATIONS, jqlQuote, str, strList, strOrNull, toolResult, withWarnings, XrayToolError } from "../helpers.js";
-import { resolveIssueId } from "../lookups.js";
+import { getProjectTestTypes, pickTestType, untilIndexed } from "../lookups.js";
 
-const testTypeEnum = z.enum(["Manual", "Cucumber", "Generic"]);
+const testTypeName = z
+  .string()
+  .describe(
+    'Test type name as configured in the project, e.g. "Manual Feature Test" (see the error message for the list). ' +
+      "The stock names Manual / Cucumber / Generic also work. Omit for the project's default type.",
+  );
 
 const stepInput = z.object({
   action: z.string().describe("What the tester does"),
@@ -131,21 +136,23 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
       annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_key }, ctx) => {
-      const data = await client.graphql<{
-        getTests: {
-          results: Array<{
-            issueId: string;
-            jira: Record<string, unknown>;
-            testType: { name: string } | null;
-            steps: Array<{ id: string; action: string; data: string; result: string }> | null;
-            preconditions: {
-              total: number;
-              results: Array<{ issueId: string; jira: { key: string; summary: string } }>;
-            } | null;
-          }>;
-        };
-      }>(
-        `query ($jql: String!) {
+      const test = await untilIndexed(
+        async () => {
+          const data = await client.graphql<{
+            getTests: {
+              results: Array<{
+                issueId: string;
+                jira: Record<string, unknown>;
+                testType: { name: string } | null;
+                steps: Array<{ id: string; action: string; data: string; result: string }> | null;
+                preconditions: {
+                  total: number;
+                  results: Array<{ issueId: string; jira: { key: string; summary: string } }>;
+                } | null;
+              }>;
+            };
+          }>(
+            `query ($jql: String!) {
           getTests(jql: $jql, limit: 1) {
             results {
               issueId
@@ -159,11 +166,13 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
             }
           }
         }`,
-        { jql: `key = ${jqlQuote(test_key)}` },
+            { jql: `key = ${jqlQuote(test_key)}` },
+            { signal: ctx.mcpReq.signal },
+          );
+          return data.getTests.results[0];
+        },
         { signal: ctx.mcpReq.signal },
       );
-
-      const test = data.getTests.results[0];
       if (!test) throw new XrayToolError(`Test ${test_key} not found.`);
 
       const j = test.jira;
@@ -230,24 +239,40 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
         project_key: z.string().describe("Target project key"),
         summary: z.string().describe("Test title"),
         description: z.string().optional().describe("Test description"),
-        test_type: testTypeEnum.default("Manual").describe("Test type"),
-        gherkin: z.string().optional().describe("Gherkin definition (for Cucumber type)"),
-        unstructured: z.string().optional().describe("Unstructured definition (for Generic type)"),
+        test_type: testTypeName.optional(),
+        gherkin: z.string().optional().describe("Gherkin definition (for Gherkin/Cucumber-kind types)"),
+        unstructured: z.string().optional().describe("Unstructured definition (for Unstructured/Generic-kind types)"),
         steps: z
           .array(stepInput)
           .optional()
-          .describe("Ordered manual steps (Action/Data/Expected) — for Manual test type"),
+          .describe("Ordered manual steps (Action/Data/Expected) — for Steps-kind (manual) types"),
         labels: z.string().optional().describe("Comma-separated labels"),
       }),
       outputSchema: z.object({
         key: z.string(),
         issueId: z.string(),
         summary: z.string(),
+        testType: z.string(),
+        testTypeKind: z.enum(["Steps", "Gherkin", "Unstructured"]),
         warnings: z.array(z.string()),
       }),
       annotations: ANNOTATIONS.additive,
     },
     async ({ project_key, summary, description, test_type, gherkin, unstructured, steps, labels }, ctx) => {
+      const signal = ctx.mcpReq.signal;
+      const { types, defaultType } = await getProjectTestTypes(client, project_key, { signal });
+      const type = pickTestType(types, defaultType, test_type);
+      const mismatch =
+        (steps?.length && type.kind !== "Steps" && "steps") ||
+        (gherkin && type.kind !== "Gherkin" && "gherkin") ||
+        (unstructured && type.kind !== "Unstructured" && "unstructured");
+      if (mismatch) {
+        throw new XrayToolError(
+          `"${mismatch}" does not fit test type "${type.name}" (kind ${type.kind}). ` +
+            "Use steps for Steps types, gherkin for Gherkin types, unstructured for Unstructured types.",
+        );
+      }
+
       const jiraFields: Record<string, unknown> = {
         summary,
         project: { key: project_key },
@@ -256,12 +281,12 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
       if (labels) jiraFields.labels = labels.split(",").map((l) => l.trim());
 
       const variables: Record<string, unknown> = {
-        testType: { name: test_type },
+        testType: { id: type.id },
         jira: { fields: jiraFields },
       };
-      if (test_type === "Cucumber" && gherkin) variables.gherkin = gherkin;
-      else if (test_type === "Generic" && unstructured) variables.unstructured = unstructured;
-      else if (test_type === "Manual" && steps?.length) {
+      if (gherkin) variables.gherkin = gherkin;
+      if (unstructured) variables.unstructured = unstructured;
+      if (steps?.length) {
         variables.steps = steps.map((s) => ({
           action: s.action,
           data: s.data ?? "",
@@ -275,14 +300,14 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
           warnings: string[] | null;
         };
       }>(
-        `mutation ($testType: TestTypeInput!, $jira: JSON!, $gherkin: String, $unstructured: String, $steps: [CreateStepInput]) {
+        `mutation ($testType: UpdateTestTypeInput, $jira: JSON!, $gherkin: String, $unstructured: String, $steps: [CreateStepInput]) {
           createTest(testType: $testType, jira: $jira, gherkin: $gherkin, unstructured: $unstructured, steps: $steps) {
             test { issueId jira(fields: ["key", "summary"]) }
             warnings
           }
         }`,
         variables,
-        { signal: ctx.mcpReq.signal },
+        { signal },
       );
 
       const t = data.createTest.test;
@@ -291,6 +316,8 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
         key: t.jira.key,
         issueId: t.issueId,
         summary: t.jira.summary,
+        testType: type.name,
+        testTypeKind: type.kind,
         warnings,
       });
     },
@@ -307,7 +334,7 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
         summary: z.string().optional().describe("New summary"),
         description: z.string().optional().describe("New description"),
         labels: z.string().optional().describe("New comma-separated labels (replaces existing)"),
-        test_type: testTypeEnum.optional().describe("Change test type"),
+        test_type: testTypeName.optional().describe("Change the test type (name as configured in the project)"),
       }),
       outputSchema: z.object({
         key: z.string(),
@@ -324,27 +351,43 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
         .filter(([, v]) => v !== undefined)
         .map(([k]) => k);
 
-      const issueId = await resolveIssueId(client, "test", test_key, { signal });
-
+      let newType: string | null = null;
       if (test_type) {
+        const test = await untilIndexed(
+          async () => {
+            const lookup = await client.graphql<{
+              getTests: { results: Array<{ issueId: string; projectId: string }> };
+            }>(
+              `query ($jql: String!) { getTests(jql: $jql, limit: 1) { results { issueId projectId } } }`,
+              { jql: `key = ${jqlQuote(test_key)}` },
+              { signal },
+            );
+            return lookup.getTests.results[0];
+          },
+          { signal: ctx.mcpReq.signal },
+        );
+        if (!test) throw new XrayToolError(`Test ${test_key} not found.`);
+        const { types, defaultType } = await getProjectTestTypes(client, test.projectId, { signal });
+        const type = pickTestType(types, defaultType, test_type);
         await client.graphql(
           `mutation ($issueId: String!, $testType: UpdateTestTypeInput!) {
-            updateTestType(issueId: $issueId, testType: $testType) { warnings }
+            updateTestType(issueId: $issueId, testType: $testType) { issueId }
           }`,
-          { issueId, testType: { name: test_type } },
+          { issueId: test.issueId, testType: { id: type.id } },
           { signal },
         );
+        newType = type.name;
       }
 
       let md = `Test **${test_key}** updated.`;
-      if (test_type) md += ` Type changed to ${test_type}.`;
+      if (newType) md += ` Type changed to ${newType}.`;
       if (jiraFields.length) {
         md += ` Jira fields update: ${jiraFields.join(", ")}.`;
         md += `\n\n_Note: Jira field updates (summary, description, labels) require Jira REST API integration and were not applied._`;
       }
       return toolResult(md, {
         key: test_key,
-        testTypeChangedTo: test_type ?? null,
+        testTypeChangedTo: newType,
         jiraFieldsNotApplied: jiraFields,
       });
     },
@@ -369,17 +412,21 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
     },
     async ({ test_key, steps }, ctx) => {
       const signal = ctx.mcpReq.signal;
-      const lookup = await client.graphql<{
-        getTests: { results: Array<{ issueId: string; testType: { name: string } | null }> };
-      }>(
-        `query ($jql: String!) {
+      const test = await untilIndexed(
+        async () => {
+          const lookup = await client.graphql<{
+            getTests: { results: Array<{ issueId: string; testType: { name: string } | null }> };
+          }>(
+            `query ($jql: String!) {
           getTests(jql: $jql, limit: 1) { results { issueId testType { name } } }
         }`,
-        { jql: `key = ${jqlQuote(test_key)}` },
-        { signal },
+            { jql: `key = ${jqlQuote(test_key)}` },
+            { signal },
+          );
+          return lookup.getTests.results[0];
+        },
+        { signal: ctx.mcpReq.signal },
       );
-
-      const test = lookup.getTests.results[0];
       if (!test) throw new XrayToolError(`Test ${test_key} not found.`);
 
       // Sequential on purpose: Xray appends in call order.
@@ -438,14 +485,19 @@ export function registerTestTools(server: McpServer, client: XrayCloudClient) {
         throw new XrayToolError("Provide at least one of action/data/result.");
       }
 
-      const lookup = await client.graphql<{
-        getTests: { results: Array<{ steps: Array<{ id: string }> }> };
-      }>(
-        `query ($jql: String!) { getTests(jql: $jql, limit: 1) { results { steps { id } } } }`,
-        { jql: `key = ${jqlQuote(test_key)}` },
-        { signal },
+      const steps = await untilIndexed(
+        async () => {
+          const lookup = await client.graphql<{
+            getTests: { results: Array<{ steps: Array<{ id: string }> }> };
+          }>(
+            `query ($jql: String!) { getTests(jql: $jql, limit: 1) { results { steps { id } } } }`,
+            { jql: `key = ${jqlQuote(test_key)}` },
+            { signal },
+          );
+          return lookup.getTests.results[0]?.steps;
+        },
+        { signal: ctx.mcpReq.signal },
       );
-      const steps = lookup.getTests.results[0]?.steps;
       if (!steps) throw new XrayToolError(`Test ${test_key} not found.`);
       const step = steps[step_number - 1];
       if (!step) throw new XrayToolError(`Step ${step_number} not found — test has ${steps.length} steps.`);

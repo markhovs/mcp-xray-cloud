@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { XrayCloudClient } from "../client.js";
 import { ANNOTATIONS, jqlQuote, str, strOrNull, toolResult, withWarnings, XrayToolError } from "../helpers.js";
-import { resolveIssueId, resolveTestIds } from "../lookups.js";
+import { resolveIssueId, resolveTestIds, untilIndexed } from "../lookups.js";
 import { addTestsOutput, issueListOutput, issueSummary, issueWithTestsOutput } from "./shared.js";
 
 export function registerTestSetTools(server: McpServer, client: XrayCloudClient) {
@@ -62,19 +62,21 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
       annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_set_key }, ctx) => {
-      const data = await client.graphql<{
-        getTestSets: {
-          results: Array<{
-            issueId: string;
-            jira: Record<string, unknown>;
-            tests: {
-              total: number;
-              results: Array<{ issueId: string; jira: { key: string; summary: string; status: unknown } }>;
+      const set = await untilIndexed(
+        async () => {
+          const data = await client.graphql<{
+            getTestSets: {
+              results: Array<{
+                issueId: string;
+                jira: Record<string, unknown>;
+                tests: {
+                  total: number;
+                  results: Array<{ issueId: string; jira: { key: string; summary: string; status: unknown } }>;
+                };
+              }>;
             };
-          }>;
-        };
-      }>(
-        `query ($jql: String!) {
+          }>(
+            `query ($jql: String!) {
           getTestSets(jql: $jql, limit: 1) {
             results {
               issueId
@@ -89,11 +91,13 @@ export function registerTestSetTools(server: McpServer, client: XrayCloudClient)
             }
           }
         }`,
-        { jql: `key = ${jqlQuote(test_set_key)}` },
+            { jql: `key = ${jqlQuote(test_set_key)}` },
+            { signal: ctx.mcpReq.signal },
+          );
+          return data.getTestSets.results[0];
+        },
         { signal: ctx.mcpReq.signal },
       );
-
-      const set = data.getTestSets.results[0];
       if (!set) throw new XrayToolError(`Test set ${test_set_key} not found.`);
 
       const structured = {

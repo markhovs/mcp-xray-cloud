@@ -367,4 +367,46 @@ describe("XrayCloudClient", () => {
       vi.unstubAllGlobals();
     });
   });
+
+  describe("rate limiting", () => {
+    const tooMany = (nextValidRequestDate: string) => ({
+      ok: false,
+      status: 429,
+      text: () => Promise.resolve(JSON.stringify({ error: { text: "Too many requests", nextValidRequestDate } })),
+      headers: { get: () => null },
+    });
+    const ok = (body: unknown) => ({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(JSON.stringify(body)),
+      json: () => Promise.resolve(body),
+      headers: { get: () => null },
+    });
+
+    it("waits until nextValidRequestDate and retries", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(ok("token"))
+        .mockResolvedValueOnce(tooMany(new Date(Date.now() + 50).toISOString()))
+        .mockResolvedValueOnce(ok({ data: { a: 1 } }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new XrayCloudClient();
+      await expect(client.graphql("query { a }")).resolves.toEqual({ a: 1 });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      vi.unstubAllGlobals();
+    });
+
+    it("gives up with a clear message when the wait is too long", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(ok("token"))
+        .mockResolvedValueOnce(tooMany(new Date(Date.now() + 10 * 60_000).toISOString()));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new XrayCloudClient();
+      await expect(client.graphql("query { a }")).rejects.toThrow(
+        /Xray rate limit reached; next request allowed in \d+ s/,
+      );
+      vi.unstubAllGlobals();
+    });
+  });
 });

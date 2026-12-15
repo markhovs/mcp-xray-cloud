@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SERVER_VERSION } from "../server.js";
-import { connect, type Era, executionWithRuns, type FakeXray, fakeXray, textOf } from "./harness.js";
+import { connect, type Era, executionWithRuns, type FakeXray, fakeXray, schemaViolations, textOf } from "./harness.js";
 
 let xray: FakeXray;
 let mcp: Awaited<ReturnType<typeof connect>>;
@@ -15,6 +15,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await mcp.close();
+  const violations = schemaViolations.splice(0);
+  expect(violations, "GraphQL sent by the server must match Xray's schema").toEqual([]);
 });
 
 describe.each<Era>(["modern", "legacy"])("protocol (%s era)", (era) => {
@@ -450,5 +452,114 @@ describe("export_cucumber_features", () => {
     const result = await mcp.call("export_cucumber_features", {});
     expect(textOf(result)).toContain("```json");
     expect(result.structuredContent).toEqual({ features: null, response: { features: [] } });
+  });
+});
+
+// Regressions found by running against a real Xray Cloud tenant.
+describe("live-tenant regressions", () => {
+  const projectTypes = {
+    getProjectSettings: {
+      testTypeSettings: {
+        defaultTestTypeId: "t-manual",
+        testTypes: [
+          { id: "t-manual", name: "Manual Feature Test", kind: "Steps" },
+          { id: "t-api", name: "API Test", kind: "Unstructured" },
+        ],
+      },
+    },
+  };
+  const created = { createTest: { test: { issueId: "1", jira: { key: "OEP-1", summary: "S" } }, warnings: [] } };
+
+  it("create_test maps the stock 'Manual' name onto the project's renamed Steps type", async () => {
+    xray.graphql.mockResolvedValueOnce(projectTypes).mockResolvedValueOnce(created);
+    const result = await mcp.call("create_test", {
+      project_key: "OEP",
+      summary: "S",
+      test_type: "Manual",
+      steps: [{ action: "a" }],
+    });
+
+    expect(result.structuredContent).toMatchObject({ testType: "Manual Feature Test", testTypeKind: "Steps" });
+    const [mutation, vars] = xray.graphql.mock.calls[1] as [string, Record<string, unknown>];
+    expect(mutation).toContain("$testType: UpdateTestTypeInput");
+    expect(vars.testType).toEqual({ id: "t-manual" });
+    expect(vars.steps).toEqual([{ action: "a", data: "", result: "" }]);
+  });
+
+  it("create_test defaults to the project's default type", async () => {
+    xray.graphql.mockResolvedValueOnce(projectTypes).mockResolvedValueOnce(created);
+    const result = await mcp.call("create_test", { project_key: "OEP", summary: "S" });
+    expect(result.structuredContent).toMatchObject({ testType: "Manual Feature Test" });
+  });
+
+  it("create_test rejects content that does not fit the type's kind, and unknown types", async () => {
+    xray.graphql.mockResolvedValue(projectTypes);
+    let result = await mcp.call("create_test", {
+      project_key: "OEP",
+      summary: "S",
+      test_type: "API Test",
+      steps: [{ action: "a" }],
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('"steps" does not fit test type "API Test"');
+
+    result = await mcp.call("create_test", { project_key: "OEP", summary: "S", test_type: "Nope" });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Available: Manual Feature Test (Steps), API Test (Unstructured)");
+  });
+
+  it("create_test_plan wraps Jira fields in `fields`", async () => {
+    xray.graphql.mockResolvedValueOnce({
+      createTestPlan: { testPlan: { issueId: "9", jira: { key: "OEP-9", summary: "P" } }, warnings: [] },
+    });
+    await mcp.call("create_test_plan", { project_key: "OEP", summary: "P", description: "D" });
+    expect(xray.graphql.mock.calls[0]?.[1]).toEqual({
+      jira: { fields: { summary: "P", project: { key: "OEP" }, description: "D" } },
+    });
+  });
+
+  it("update_test_run normalizes timestamps to YYYY-MM-DDTHH:mm:ssZ", async () => {
+    xray.graphql.mockResolvedValueOnce(executionWithRuns([{ id: "run-1", key: "OEP-1" }])).mockResolvedValueOnce({
+      updateTestRun: { warnings: [] },
+    });
+    await mcp.call("update_test_run", {
+      test_execution_key: "OEP-100",
+      test_key: "OEP-1",
+      started_on: "2026-12-15T10:20:30.456Z",
+      finished_on: "2026-12-15T12:00:00+01:00",
+    });
+    expect(xray.graphql.mock.calls[1]?.[1]).toMatchObject({
+      startedOn: "2026-12-15T10:20:30Z",
+      finishedOn: "2026-12-15T11:00:00Z",
+    });
+  });
+
+  it("update_test_run rejects unparseable timestamps", async () => {
+    const result = await mcp.call("update_test_run", {
+      test_execution_key: "OEP-100",
+      test_key: "OEP-1",
+      started_on: "yesterday-ish",
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("started_on is not a valid timestamp");
+  });
+
+  it("retries a not-found key lookup to ride out search-index lag", async () => {
+    process.env.XRAY_LOOKUP_RETRY_DELAYS_MS = "1,1";
+    try {
+      xray.graphql.mockResolvedValueOnce({ getTests: { results: [] } }).mockResolvedValueOnce({
+        getTests: {
+          results: [
+            { issueId: "1", jira: { key: "OEP-1", summary: "Fresh" }, testType: null, steps: [], preconditions: null },
+          ],
+        },
+      });
+      const result = await mcp.call("get_test", { test_key: "OEP-1" });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({ key: "OEP-1", summary: "Fresh" });
+      expect(xray.graphql).toHaveBeenCalledTimes(2);
+    } finally {
+      process.env.XRAY_LOOKUP_RETRY_DELAYS_MS = "";
+    }
   });
 });

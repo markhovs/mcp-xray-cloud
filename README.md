@@ -43,12 +43,13 @@ npm run build
 
 Set these environment variables:
 
-| Variable             | Required | Description                                                       |
-| -------------------- | -------- | ----------------------------------------------------------------- |
-| `XRAY_CLIENT_ID`     | Yes      | Xray Cloud API client ID                                          |
-| `XRAY_CLIENT_SECRET` | Yes      | Xray Cloud API client secret                                      |
-| `XRAY_BASE_URL`      | No       | Override API base URL (default: `https://xray.cloud.getxray.app`) |
-| `XRAY_TIMEOUT_MS`    | No       | Per-request timeout in milliseconds (default: `60000`)            |
+| Variable                      | Required | Description                                                                                                                                                                                |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `XRAY_CLIENT_ID`              | Yes      | Xray Cloud API client ID                                                                                                                                                                   |
+| `XRAY_CLIENT_SECRET`          | Yes      | Xray Cloud API client secret                                                                                                                                                               |
+| `XRAY_BASE_URL`               | No       | Override API base URL (default: `https://xray.cloud.getxray.app`)                                                                                                                          |
+| `XRAY_TIMEOUT_MS`             | No       | Per-request timeout in milliseconds (default: `60000`)                                                                                                                                     |
+| `XRAY_LOOKUP_RETRY_DELAYS_MS` | No       | Backoff (comma-separated ms) for retrying key lookups that find nothing, to ride out Jira search-index lag right after an issue is created (default: `500,1000,2000,4000`; empty disables) |
 
 ## Usage with Claude Desktop
 
@@ -86,6 +87,8 @@ Conventions shared by every tool:
 - **Annotations** — every tool declares MCP tool annotations: `list_*`, `get_*` and `export_*` are read-only; tools that overwrite or reset existing data (`update_*`, `reset_test_run`, imports) are marked destructive, so clients can ask for confirmation before running them.
 - **Errors** — failures (API errors, unknown keys, invalid input, unreadable evidence files) come back as tool results with `isError: true` and a readable message. Lookups and local file reads happen before any write, so a bad key or path fails without side effects.
 - **Cancellation** — cancelling a tool call aborts its in-flight Xray requests.
+- **Test types** — projects can rename and add Xray test types (e.g. "Manual Feature Test"). `create_test` / `update_test` take the type name as configured in the project, default to the project's default type, and still accept the stock names `Manual` / `Cucumber` / `Generic` (mapped by kind). Steps, Gherkin or unstructured content is checked against the type's kind.
+- **Resilience** — key lookups retry briefly when Jira's search index has not caught up with a just-created issue; HTTP 429 rate limits are retried after the wait Xray asks for (up to 30 s).
 
 ### Tests
 
@@ -168,9 +171,13 @@ src/
 npm run check      # typecheck + lint + build + tests (what CI runs)
 npm run lint:fix   # Biome lint + format, applying safe fixes
 npm run inspect    # open the MCP Inspector against dist/
+
+# Against a real Xray Cloud tenant (needs XRAY_CLIENT_ID / XRAY_CLIENT_SECRET):
+npm run test:live -- PROJ   # end-to-end smoke test; creates and then deletes a test, plan, set and execution
+npm run schema:update       # refresh schema/xray.graphql by introspection
 ```
 
-Tests drive the real server through a real MCP client, both on the 2026-07-28 protocol and the 2025 handshake. The stdio end-to-end test runs against `dist/`, so build first (`npm run check` does).
+Tests drive the real server through a real MCP client, both on the 2026-07-28 protocol and the 2025 handshake. Every GraphQL document the server sends — in tests and statically across `src/` — is validated against Xray's real schema (`schema/xray.graphql`), so a wrong field, argument or input type fails the unit tests instead of the live API. The stdio end-to-end test runs against `dist/`, so build first (`npm run check` does).
 
 ## Contributing
 

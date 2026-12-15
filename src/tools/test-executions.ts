@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { XrayCloudClient } from "../client.js";
 import { ANNOTATIONS, jqlQuote, str, strOrNull, toolResult, withWarnings, XrayToolError } from "../helpers.js";
-import { resolveIssueId, resolveTestIds } from "../lookups.js";
+import { resolveIssueId, resolveTestIds, untilIndexed } from "../lookups.js";
 import { addTestsOutput, issueListOutput, issueSummary } from "./shared.js";
 
 export function registerTestExecutionTools(server: McpServer, client: XrayCloudClient) {
@@ -83,28 +83,30 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
       annotations: ANNOTATIONS.readOnly,
     },
     async ({ test_execution_key }, ctx) => {
-      const data = await client.graphql<{
-        getTestExecutions: {
-          results: Array<{
-            issueId: string;
-            jira: Record<string, unknown>;
-            testRuns: {
-              total: number;
+      const exec = await untilIndexed(
+        async () => {
+          const data = await client.graphql<{
+            getTestExecutions: {
               results: Array<{
-                id: string;
-                status: { name: string } | null;
-                test: { jira: { key: string; summary: string } } | null;
-                comment: string | null;
-                defects: string[] | null;
-                executedById: string | null;
-                startedOn: string | null;
-                finishedOn: string | null;
+                issueId: string;
+                jira: Record<string, unknown>;
+                testRuns: {
+                  total: number;
+                  results: Array<{
+                    id: string;
+                    status: { name: string } | null;
+                    test: { jira: { key: string; summary: string } } | null;
+                    comment: string | null;
+                    defects: string[] | null;
+                    executedById: string | null;
+                    startedOn: string | null;
+                    finishedOn: string | null;
+                  }>;
+                };
               }>;
             };
-          }>;
-        };
-      }>(
-        `query ($jql: String!) {
+          }>(
+            `query ($jql: String!) {
           getTestExecutions(jql: $jql, limit: 1) {
             results {
               issueId
@@ -125,11 +127,13 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
             }
           }
         }`,
-        { jql: `key = ${jqlQuote(test_execution_key)}` },
+            { jql: `key = ${jqlQuote(test_execution_key)}` },
+            { signal: ctx.mcpReq.signal },
+          );
+          return data.getTestExecutions.results[0];
+        },
         { signal: ctx.mcpReq.signal },
       );
-
-      const exec = data.getTestExecutions.results[0];
       if (!exec) throw new XrayToolError(`Test execution ${test_execution_key} not found.`);
 
       const structured = {
@@ -214,11 +218,6 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
       const testPlanIssueId = test_plan_key
         ? await resolveIssueId(client, "testPlan", test_plan_key, { signal })
         : null;
-      if (testPlanIssueId) {
-        variables.testPlanId = testPlanIssueId;
-        argDefs.push("$testPlanId: String");
-        argUses.push("testPlanId: $testPlanId");
-      }
 
       const tests = test_keys?.length
         ? await resolveTestIds(client, test_keys, { signal })
@@ -252,9 +251,27 @@ export function registerTestExecutionTools(server: McpServer, client: XrayCloudC
       );
 
       const te = data.createTestExecution.testExecution;
-      const warnings = data.createTestExecution.warnings ?? [];
+      const warnings = [...(data.createTestExecution.warnings ?? [])];
+
+      // createTestExecution has no plan argument: link the new execution to the plan separately.
+      if (testPlanIssueId) {
+        const linked = await client.graphql<{
+          addTestExecutionsToTestPlan: { addedTestExecutions: string[] | null; warning: string | null };
+        }>(
+          `mutation ($issueId: String!, $testExecIssueIds: [String]!) {
+            addTestExecutionsToTestPlan(issueId: $issueId, testExecIssueIds: $testExecIssueIds) {
+              addedTestExecutions
+              warning
+            }
+          }`,
+          { issueId: testPlanIssueId, testExecIssueIds: [te.issueId] },
+          { signal },
+        );
+        if (linked.addTestExecutionsToTestPlan.warning) warnings.push(linked.addTestExecutionsToTestPlan.warning);
+      }
       let md = `Test execution created: **${te.jira.key}** — ${te.jira.summary}`;
       if (tests.issueIds.length) md += ` (with ${tests.issueIds.length} test(s))`;
+      if (test_plan_key) md += `, linked to test plan **${test_plan_key}**`;
       if (tests.missing.length) md += `\n\nNot found: ${tests.missing.join(", ")}`;
       return toolResult(withWarnings(md, warnings), {
         key: te.jira.key,

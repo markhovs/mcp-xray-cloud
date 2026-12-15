@@ -1,4 +1,9 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 const DEFAULT_BASE_URL = "https://xray.cloud.getxray.app";
+/** On HTTP 429, retry this many times, waiting as long as Xray asks but at most MAX_RATE_LIMIT_WAIT_MS each. */
+const RATE_LIMIT_RETRIES = 3;
+const MAX_RATE_LIMIT_WAIT_MS = 30_000;
 const DEFAULT_TIMEOUT_MS = 60_000;
 /** Xray tokens are valid for 1 hour; refresh a little early. */
 const TOKEN_TTL_MS = 50 * 60 * 1000;
@@ -38,8 +43,25 @@ export class XrayCloudClient {
     return opts?.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   }
 
-  /** fetch with timeout/cancellation, turning low-level network failures into readable errors. */
+  /**
+   * fetch with timeout/cancellation and rate-limit handling, turning low-level network
+   * failures into readable errors.
+   */
   private async send(url: string, init: RequestInit, opts?: RequestOptions): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await this.fetchOnce(url, init, opts);
+      if (res.status !== 429 || attempt >= RATE_LIMIT_RETRIES) return res;
+      const waitMs = await rateLimitWait(res);
+      if (waitMs > MAX_RATE_LIMIT_WAIT_MS) {
+        throw new Error(
+          `Xray rate limit reached; next request allowed in ${Math.ceil(waitMs / 1000)} s. Try again later.`,
+        );
+      }
+      await sleep(waitMs, undefined, opts?.signal ? { signal: opts.signal } : undefined);
+    }
+  }
+
+  private async fetchOnce(url: string, init: RequestInit, opts?: RequestOptions): Promise<Response> {
     try {
       return await fetch(url, { ...init, signal: this.signalFor(opts) });
     } catch (err) {
@@ -168,4 +190,21 @@ export class XrayCloudClient {
     }
     return res.text();
   }
+}
+
+/**
+ * How long a 429 asks us to wait: Xray Cloud returns `{"error":{"nextValidRequestDate": ISO}}`;
+ * fall back to a standard Retry-After header, then to 1 s.
+ */
+async function rateLimitWait(res: Response): Promise<number> {
+  const retryAfter = Number(res.headers.get("retry-after"));
+  let waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000;
+  try {
+    const body = JSON.parse(await res.text()) as { error?: { nextValidRequestDate?: string } };
+    const next = Date.parse(body.error?.nextValidRequestDate ?? "");
+    if (Number.isFinite(next)) waitMs = Math.max(0, next - Date.now()) + 250;
+  } catch {
+    // Non-JSON body: keep the header/default wait.
+  }
+  return waitMs;
 }

@@ -1,0 +1,7765 @@
+# Xray Cloud GraphQL schema (api/v2), fetched by introspection on 2026-12-15.
+# Refresh: npm run schema:update
+
+"""
+directive for 'graphql-cost-analysis'
+"""
+directive @cost(
+  """
+  """
+  complexity: Int!
+
+  """
+  """
+  multipliers: [String!]
+
+  """
+  """
+  useMultipliers: Boolean
+) on FIELD_DEFINITION
+
+"""
+"""
+type Query {
+  """
+  Returns the folder for the given projectId with the specified Path along with its child folders.
+  ===
+  The query below returns the root folder and all its child folders.
+  <pre>
+  {
+      <b>getFolder</b>(projectId: "10000", path: "/") {
+          name
+          path
+          testsCount
+          folders
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the folder with path "/generic" and all its child folders.
+  <pre>
+  {
+      <b>getFolder</b>(projectId: "10000", path: "/generic") {
+          name
+          path
+          testsCount
+          folders
+      }
+  }
+  </pre>
+  ===
+  """
+  getFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the path of the Folder.
+    """
+    path: String!
+  ): FolderResults
+
+  """
+  Returns the Folders that are descendants of the given path (including the Folder at that path), whose name contains nameSearch, for the given projectId or testPlanId.
+  Exactly one of projectId or testPlanId must be provided. An error is returned if the given path does not exist.
+  ===
+  The query below returns every Folder under the root whose name contains "regression".
+  <pre>
+  {
+      <b>getFolders</b>(projectId: "10000", nameSearch: "regression") {
+          name
+          path
+          testsCount
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns every Folder under "/generic" (including "/generic" itself).
+  <pre>
+  {
+      <b>getFolders</b>(projectId: "10000", path: "/generic") {
+          name
+          path
+          testsCount
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns every Folder of the Board of the Test Plan 10010 whose name contains "smoke".
+  <pre>
+  {
+      <b>getFolders</b>(testPlanId: "10010", nameSearch: "smoke") {
+          name
+          path
+          testsCount
+          issuesCount
+      }
+  }
+  </pre>
+  ===
+  """
+  getFolders(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the path to search descendant Folders from. If empty, the whole Test Repository is searched.
+    """
+    path: String
+
+    """
+    the substring to search for in Folder names. If empty, all Folder names are considered.
+    """
+    nameSearch: String
+  ): [SimpleFolderResults]
+
+  """
+  Returns a Dataset by its testIssueId.
+  ===
+  The Query below returns a Dataset.
+  <pre>
+  {
+      <b>getDataset</b>(testIssueId: "12345") {
+          id
+          parameters {
+              name
+              type
+              listValues
+          }
+          rows { 
+            order 
+            Values
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getDataset(
+    """
+    The unique identifier of the Dataset to be returned.
+    """
+    testIssueId: String!
+
+    """
+    (Optional) The unique identifier of the Test Execution.
+    """
+    testExecIssueId: String
+
+    """
+    (Optional) The unique identifier of the Test Plan.
+    """
+    testPlanIssueId: String
+
+    """
+    (Optional) The unique identifier of the Test Call.
+    """
+    callTestIssueId: String
+  ): Dataset
+
+  """
+  Returns multiple Datasets based on optional filters.
+  ===
+  The Query below demonstrates how to retrieve multiple Datasets, including their metadata, parameters
+  <pre>
+  {
+      <b>getDatasets</b>(
+          testIssueIds: ["30000", "40000"],
+      ) 
+        {
+          id
+          testIssueId  
+          testExecIssueId
+          testPlanIssueId
+          parameters {
+              name
+              type
+              listValues
+          }
+          rows {
+            order
+            Values
+          }
+        }
+  }
+  </pre>
+  ===
+  """
+  getDatasets(
+    """
+    Filter by test issue IDs.
+    """
+    testIssueIds: [String]
+
+    """
+    (Optional) Filter by Test ExecutionIds.
+    """
+    testExecIssueIds: [String]
+
+    """
+    (Optional) Filter by Test PlanIds.
+    """
+    testPlanIssueIds: [String]
+  ): [Dataset]
+
+  """
+  Returns a Test by issueId.
+  ===
+  The query below returns a Test.
+  <pre>
+  {
+      <b>getTest</b> {
+          issueId
+          gherkin
+          jira(fields: ["assignee", "reporter"])
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the Test with issue id **12345**.
+  <pre>
+  {
+      <b>getTest</b>(issueId: "12345") {
+          issueId
+          testType {
+              name
+              kind
+          }
+          steps {
+              id
+              libStepId,
+              data
+              action
+              result
+              attachments {
+                  id
+                  filename
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTest(
+    """
+    the id of the Test issue to be returned.
+    """
+    issueId: String
+  ): Test
+
+  """
+  Returns multiple tests by jql, issue ids, project id or test type.
+  ===
+  The query below returns the first 100 tests.
+  <pre>
+  {
+      <b>getTests</b>(limit: 100) {
+          total
+          start
+          limit
+          results {
+              issueId
+              testType {
+                  name
+                  kind
+              }
+              jira(fields: ["assignee", "reporter"])
+              steps {
+                  id
+                  libStepId,
+                  data
+                  action
+                  result
+                  attachments {
+                      id
+                      filename
+                  }
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns 10 tests that match the provided jql.
+  <pre>
+  {
+      <b>getTests</b>(jql: "project = 'PC'", limit: 10) {
+          total
+          start
+          limit
+          results {
+              issueId
+              testType {
+                  name
+                  kind
+              }
+              steps {
+                  id
+                  libStepId
+                  data
+                  action
+                  result
+                  attachments {
+                      id
+                      filename
+                  }
+                  customFields {
+                      id
+                      value
+                  }
+              }
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  <b>Note</b>: If the jql returns more than 100 issues an error will be returned asking the user to refine the jql search.
+  ===
+  """
+  getTests(
+    """
+    the jql that defines the search.
+    """
+    jql: String
+
+    """
+    the ids of the Test issues to be returned.
+    """
+    issueIds: [String]
+
+    """
+    the id of the project of the Test issues to be returned.
+    """
+    projectId: String
+
+    """
+    the Test Type of the Test issues to be returned.
+    """
+    testType: TestTypeInput
+
+    """
+    all tests modified after this date will be returned
+    """
+    modifiedSince: String
+
+    """
+    the maximum amount of Tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+
+    """
+    the folder information required to filter the Test issues to be returned.
+    """
+    folder: FolderSearchInput
+  ): TestResults
+
+  """
+  Returns a test (with the call test steps expanded) by issue id and version id.
+  ===
+  The query below returns the test version 2 of the test with the id "12345".
+  <pre>
+  {
+      <b>getExpandedTest</b>(issueId: "12345", versionId: 2) {
+          issueId
+          testType {
+              name
+              kind
+          }
+          steps {
+              parentTestIssueId
+              calledTestIssueId
+              id
+              data
+              action
+              result
+              attachments {
+                  id
+                  filename
+              }
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  getExpandedTest(
+    """
+    the id of the test issue to be returned.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will get the default Test version.
+    """
+    versionId: Int
+  ): ExpandedTest
+
+  """
+  Returns multiple tests (with the call test steps expanded) by jql, issue ids, project id or test type.
+  ===
+  The query below returns the first 100 tests.
+  <pre>
+  {
+      <b>getExpandedTests</b>(limit: 100) {
+          total
+          start
+          limit
+          results {
+              issueId
+              testType {
+                  name
+                  kind
+              }
+              jira(fields: ["assignee", "reporter"])
+              warnings
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns 10 tests that match the provided jql.
+  <pre>
+  {
+      <b>getExpandedTests</b>(jql: "project = 'PC'", limit: 10) {
+          total
+          start
+          limit
+          results {
+              issueId
+              testType {
+                  name
+                  kind
+              }
+              steps {
+                  parentTestIssueId
+                  calledTestIssueId
+                  id
+                  data
+                  action
+                  result
+                  attachments {
+                      id
+                      filename
+                  }
+                  customFields {
+                      id
+                      value
+                  }
+              }
+              jira(fields: ["assignee", "reporter"])
+              warnings
+          }
+      }
+  }
+  </pre>
+  <b>Note</b>: If the jql returns more than 100 issues an error will be returned asking the user to refine the jql search.
+  ===
+  ===
+  The query below returns the tests of each test version.
+  <pre>
+  {
+      <b>getExpandedTests</b>(tests:[{ issueId:"12345", versionId: 1 }, { issueId:"54321", versionId: 2 }], limit: 100) {
+          total
+          start
+          limit
+          results {
+              issueId
+              testType {
+                  name
+                  kind
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getExpandedTests(
+    """
+    the jql that defines the search.
+    """
+    jql: String
+
+    """
+    the ids of the Test issues with default Test versions to be returned. Cannot be used with <b>tests</b>.
+    """
+    issueIds: [String]
+
+    """
+    the ids of the Test versions and Tests. If not given Test Version, will get the default Test version. Cannot be used with <b>issueIds</b>.
+    """
+    tests: [TestWithVersionInput]
+
+    """
+    the id of the project of the Test issues to be returned.
+    """
+    projectId: String
+
+    """
+    the Test Type of the Test issues to be returned.
+    """
+    testType: TestTypeInput
+
+    """
+    all tests modified after this date will be returned
+    """
+    modifiedSince: String
+
+    """
+    the maximum amount of Tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+
+    """
+    the folder information required to filter the Test issues to be returned.
+    """
+    folder: FolderSearchInput
+  ): ExpandedTestResults
+
+  """
+  Returns a Coverable Issue by issueId.
+  ===
+  The query below returns a Coverable Issue.
+  <pre>
+  {
+      <b>getCoverableIssue</b>(issueId: "12345") {
+          issueId
+          jira(fields: ["assignee", "reporter"])
+          status {
+              name
+              description
+              color
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the Coverable Issue with issue id **12345**.
+  <pre>
+  {
+      <b>getCoverableIssue</b>(issueId: "12345") {
+          issueId
+      }
+  }
+  </pre>
+  ===
+  """
+  getCoverableIssue(
+    """
+    the id of the Coverable Issue to be returned.
+    """
+    issueId: String!
+  ): CoverableIssue
+
+  """
+  Returns multiple coverable issues by jql or issue ids.
+  ===
+  The query below returns 10 coverable issues that match the provided jql.
+  <pre>
+  {
+      <b>getCoverableIssues</b>(limit: 10) {
+          total
+          start
+          limit
+          results {
+              issueId
+              jira(fields: ["assignee", "reporter"])
+              status {
+                  name
+                  description
+                  color
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getCoverableIssues(
+    """
+    the jql that defines the search.
+    """
+    jql: String
+
+    """
+    the ids of the Coverable Issues to be returned.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+  ): CoverableIssueResults
+
+  """
+  Returns a Precondition by issue id.
+  ===
+  The Query below returns a Precondition.
+  <pre>
+  {
+      <b>getPrecondition</b> {
+          issueId
+          preconditionType {
+              kind
+              name
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The Query below returns the Precondition with issue id **12345**
+  <pre>
+  {
+      <b>getPrecondition</b>(issueId: "12345") {
+          issueId
+          definition
+          jira(fields: ["assignee", "reporter"])
+      }
+  }
+  </pre>
+  ===
+  """
+  getPrecondition(
+    """
+    the issue id of the Precondition to be returned.
+    """
+    issueId: String
+  ): Precondition
+
+  """
+  Returns multiple Preconditions by jql, issueIds, projectId or Precondition Type.
+  ===
+  The Query below returns the first 100 Preconditions.
+  <pre>
+  {
+      <b>getPreconditions</b>(limit: 100) {
+          total
+          start
+          limit
+          results {
+              issueId
+              preconditionType {
+                  name
+                  kind
+              }
+              definition
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The Query below returns 10 Preconditions that match the provided jql
+  <pre>
+  {
+      <b>getPreconditions</b>(jql: "project = 'PC'", limit: 10) {
+          results {
+              issueId
+              preconditionType {
+                  name
+                  kind
+              }
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  <b>Note</b>: If the jql returns more than 100 issues an error will be returned asking the user to refine the jql search.
+  ===
+  """
+  getPreconditions(
+    """
+    the jql that defines the search.
+    """
+    jql: String
+
+    """
+    the ids of the Precondition issues to be returned.
+    """
+    issueIds: [String]
+
+    """
+    the id of the project of the Precondition issues to be returned.
+    """
+    projectId: String
+
+    """
+    the Precondition Type of the Precondition issues to be returned.
+    """
+    preconditionType: TestTypeInput
+
+    """
+    the maximum amount of Preconditions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+
+    """
+    all Preconditions modified after this date will be returned
+    """
+    modifiedSince: String
+
+    """
+    the folder information required to filter the Test issues to be returned.
+    """
+    folder: PreconditionFolderSearchInput
+  ): PreconditionResults
+
+  """
+  Returns a Test Set by issueId
+  ===
+  The query below returns a test set
+  <pre>
+  {
+      <b>getTestSet</b> {
+          issueId
+          projectId
+          jira(fields: ["assignee", "reporter"])
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the test set with issue id **12345**
+  <pre>
+  {
+      <b>getTestSet</b>(issueId: "12345") {
+          issueId
+          tests(limit: 100) {
+              results {
+                  issueId
+                  testType {
+                      name
+                  }
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTestSet(
+    """
+    the id of the Test Set issue to be returned.
+    """
+    issueId: String
+  ): TestSet
+
+  """
+  Returns multiple Test Sets by jql, issueIds or projectId.
+  ===
+  The query below returns the first 100 Test Sets.
+  <pre>
+  {
+      <b>getTestSets</b>(limit: 100) {
+          total
+          start
+          limit
+          results {
+              issueId
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns 10 Test Sets that match the provided jql.
+  <pre>
+  {
+      <b>getTestSets</b>(jql: "project = 'PC'", limit: 10) {
+          total
+          start
+          limit
+          results {
+              issueId
+              tests(limit: 10) {
+                  results {
+                      issueId
+                      testType {
+                          name
+                      }
+                  }
+              }
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  <b>Note</b>: If the jql returns more than 100 issues an error will be returned asking the user to refine the jql search.
+  ===
+  """
+  getTestSets(
+    """
+    the jql that defines the search.
+    """
+    jql: String
+
+    """
+    the ids of the Test Set issues to be returned.
+    """
+    issueIds: [String]
+
+    """
+    the id of the project of the Test Set issues to be returned.
+    """
+    projectId: String
+
+    """
+    the maximum amount of Test Sets to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+
+    """
+    all test sets modified after this date will be returned
+    """
+    modifiedSince: String
+  ): TestSetResults
+
+  """
+  Returns a Test Plan by issue id.
+  ===
+  The Query below returns a Test Plan.
+  <pre>
+  {
+      <b>getTestPlan</b> {
+          issueId
+          projectId
+          jira(fields: ["assignee", "reporter"])
+      }
+  }
+  </pre>
+  ===
+  ===
+  The Query below returns the Test Plan with issue id **12345**
+  <pre>
+  {
+      <b>getTestPlan</b>(issueId: "12345") {
+          issueId
+          tests(limit: 100) {
+              results {
+                  issueId
+                  testType {
+                      name
+                  }
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTestPlan(
+    """
+    the issue id of the Test Plan issue to be returned.
+    """
+    issueId: String
+  ): TestPlan
+
+  """
+  Returns multiple Test Plans by jql, issue ids or project id.
+  ===
+  The Query below returns the first 100 Test Plans
+  <pre>
+  {
+      <b>getTestPlans</b>(limit: 100) {
+          total
+          start
+          limit
+          results {
+              issueId
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The Query below returns 10 Test Plans that match the provided jql.
+  <pre>
+  {
+      <b>getTestPlans</b>(jql: "project = 'PC'", limit: 10) {
+          total
+          start
+          limit
+          results {
+              issueId
+              tests(limit: 10) {
+                  total
+                  start
+                  limit
+                  results {
+                      issueId
+                      testType {
+                          name
+                      }
+                  }
+              }
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  <b>Note</b>: If the jql returns more than 100 issues an error will be returned asking the user to refine the jql search.
+  ===
+  """
+  getTestPlans(
+    """
+    the jql that defines the search.
+    """
+    jql: String
+
+    """
+    the ids of the Test Plan issues to be returned.
+    """
+    issueIds: [String]
+
+    """
+    the id of the project of the Test Plan issues to be returned.
+    """
+    projectId: String
+
+    """
+    the maximum amount of Test Plans to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+
+    """
+    all Test Plans modified after this date will be returned
+    """
+    modifiedSince: String
+  ): TestPlanResults
+
+  """
+  Returns a Test Execution by issue id.
+  ===
+  The Query below returns a Test Execution.
+  <pre>
+  {
+      <b>getTestExecution</b> {
+          issueId
+          projectId
+          jira(fields: ["assignee", "reporter"])
+      }
+  }
+  </pre>
+  ===
+  ===
+  The Query below returns the Test Execution with issue id **12345**.
+  <pre>
+  {
+      <b>getTestExecution</b>(issueId: "12345") {
+          issueId
+          tests(limit: 100) {
+              total
+              start
+              limit
+              results {
+                  issueId
+                  testType {
+                      name
+                  }
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTestExecution(
+    """
+    the id of the Test Execution issue to be returned.
+    """
+    issueId: String
+  ): TestExecution
+
+  """
+  Returns multiple Test Executions by jql, issue ids or project id.
+  ===
+  The Query below returns the first 100 Test Executions
+  <pre>
+  {
+      <b>getTestExecutions</b>(limit: 100) {
+          total
+          start
+          limit
+          results {
+              issueId
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The Query below returns 10 Test Executions that match the provided jql.
+  <pre>
+  {
+      <b>getTestExecutions</b>(jql: "project = 'PC'", limit: 10) {
+          total
+          start
+          limit
+          results {
+              issueId
+              tests(limit: 10) {
+                  total
+                  start
+                  limit
+                  results {
+                      issueId
+                      testType {
+                          name
+                      }
+                  }
+              }
+              jira(fields: ["assignee", "reporter"])
+          }
+      }
+  }
+  </pre>
+  <b>Note</b>: If the jql returns more than 100 issues an error will be returned asking the user to refine the jql search.
+  ===
+  """
+  getTestExecutions(
+    """
+    the jql that defines the search.
+    """
+    jql: String
+
+    """
+    the ids of the Test Executions issues to be returned.
+    """
+    issueIds: [String]
+
+    """
+    the id of the project of the Test Execution issues to be returned.
+    """
+    projectId: String
+
+    """
+    the maximum amount of Test Executions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+
+    """
+    all Test Executions modified after this date will be returned
+    """
+    modifiedSince: String
+  ): TestExecutionResults
+
+  """
+  Returns a Test Run by Test issue id and Test Execution issue id.
+  ===
+  The Query below returns a Test Run
+  <pre>
+  {
+      <b>getTestRun</b>( testIssueId: "11165", testExecIssueId: "11164") {
+          id
+          status {
+              name
+              color
+              description
+          }
+          gherkin
+          examples {
+              id
+              status {
+                  name
+                  color
+                  description
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTestRun(
+    """
+    the issue id of the Test of the Test Run.
+    """
+    testIssueId: String
+
+    """
+    the issue id of the Test Execution of the Test Run.
+    """
+    testExecIssueId: String
+  ): TestRun
+
+  """
+  Returns a Test Run by id.
+  ===
+  The Query below returns a Test Run.
+  <pre>
+  {
+      <b>getTestRunById</b>( id: "5acc7ab0a3fe1b6fcdc3c737") {
+          id
+          status {
+              name
+              color
+              description
+          }
+          steps {
+              action
+              data
+              result
+              attachments {
+                  id
+                  filename
+              }
+              status {
+                  name
+                  color
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTestRunById(
+    """
+    the id of the Test Run.
+    """
+    id: String
+  ): TestRun
+
+  """
+  Returns multiple Test Runs testIssueIds and/or testExecIssueIds.
+  ===
+  The query below returns the first 100 Test Runs that match the given testIssueIds and testExecIssueIds.
+  <pre>
+  {
+      <b>getTestRuns</b>( testIssueIds: ["10001", "10002"], testExecIssueIds: ["10001", "10002"], limit: 100 ) {
+          total
+          limit
+          start
+          results {
+              id
+              status {
+                  name
+                  color
+                  description
+              }
+              gherkin
+              examples {
+                  id
+                  status {
+                  name
+                  color
+                  description
+                  }
+              }
+              test {
+                  issueId
+              }
+              testExecution {
+                  issueId
+              }
+          }
+      }
+  }
+  </pre>
+  === ===
+  The query below returns the first 100 Test Runs that match the given ids.
+  <pre>
+  {
+      <b>getTestRuns</b>( testIssueIds: ["12345"], limit: 100 ) {
+          total
+          limit
+          start
+          results {
+              id
+              status {
+                  name
+                  color
+                  description
+              }
+              steps {
+                  action
+                  data
+                  result
+                  attachments {
+                      id
+                      filename
+                  }
+                  status {
+                      name
+                      color
+                  }
+              }
+              test {
+                  issueId
+              }
+              testExecution {
+                  issueId
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the Test Runs of the Test Plan 10010 that are in the FAILED status.
+  <pre>
+  {
+      <b>getTestRuns</b>( testPlanIssueIds: ["10010"], statuses: ["FAILED"], limit: 100 ) {
+          total
+          limit
+          start
+          results {
+              id
+              status {
+                  name
+                  color
+                  description
+              }
+              test {
+                  issueId
+              }
+              testExecution {
+                  issueId
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the Test Runs that belong to any of the Test Plans 10010, 10011 or 10012.
+  <pre>
+  {
+      <b>getTestRuns</b>( testPlanIssueIds: ["10010", "10011", "10012"], limit: 100 ) {
+          total
+          limit
+          start
+          results {
+              id
+              status {
+                  name
+              }
+              testExecution {
+                  issueId
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTestRuns(
+    """
+    the issue ids of the Test of the Test Runs.
+    """
+    testIssueIds: [String]
+
+    """
+    the issue ids of the Test Execution of the Test Runs.
+    """
+    testExecIssueIds: [String]
+
+    """
+    the user account ids of the assignee of the Test Runs.
+    """
+    testRunAssignees: [String]
+
+    """
+    the ids or names of the statuses of the Test Runs (e.g. PASSED, FAILED, TODO, EXECUTING, or a custom status id). Names are matched case-insensitively.
+    """
+    statuses: [String]
+
+    """
+    the issue ids of the Test Plans whose Test Runs should be returned. When combined with testExecIssueIds, only the Test Executions that belong to those Test Plans are considered.
+    """
+    testPlanIssueIds: [String]
+
+    """
+    the maximum amount of Test Runs to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+
+    """
+    all TestRuns modified after this date will be returned
+    """
+    modifiedSince: String
+  ): TestRunResults
+
+  """
+  Returns multiple Test Runs by id.
+  ===
+  The query below returns the first 100 Test Runs that match the given ids.
+  <pre>
+  {
+      <b>getTestRunsById</b>( ids: ["5acc7ab0a3fe1b6fcdc3c737"], limit: 10 ) {
+          total
+          limit
+          start
+          results {
+              id
+              status {
+                  name
+                  color
+                  description
+              }
+              gherkin
+              examples {
+                  id
+                  status {
+                      name
+                      color
+                      description
+                  }
+              }
+              test {
+                  issueId
+              }
+              testExecution {
+                  issueId
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getTestRunsById(
+    """
+    the ids of the Test Runs.
+    """
+    ids: [String]
+
+    """
+    the maximum amount of Test Runs to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+  ): TestRunResults
+
+  """
+  Returns a Status by Test Run Step Status name.
+  ===
+  The Query below returns a Status
+  <pre>
+  {
+      <b>getStepStatus</b>( name: "PASSED") {
+          name
+          description
+          color
+      }
+  }
+  </pre>
+  ===
+  """
+  getStepStatus(
+    """
+    the status name of test run step status
+    """
+    name: String
+  ): StepStatus
+
+  """
+  Returns a Status by Test Run Status name.
+  ===
+  The Query below returns a Status
+  <pre>
+  {
+      <b>getStatus</b>( name: "PASSED") {
+          name
+          description
+          final
+          color
+      }
+  }
+  </pre>
+  ===
+  """
+  getStatus(
+    """
+    the status name of Test Run Status
+    """
+    name: String
+  ): Status
+
+  """
+  Returns all Test Run Status.
+  ===
+  The Query below returns multiple Status
+  <pre>
+  {
+      <b>getStatuses</b> {
+          name
+          description
+          final
+          color
+      }
+  }
+  </pre>
+  ===
+  """
+  getStatuses(
+    """
+    the project id to get statuses for. If not provided, returns global statuses
+    """
+    projectId: String
+  ): [Status]
+
+  """
+  Returns all Test Run Step Status.
+  ===
+  The Query below returns multiple Status
+  <pre>
+  {
+      <b>getStepStatuses</b> {
+          name
+          description
+          color
+      }
+  }
+  </pre>
+  ===
+  """
+  getStepStatuses(
+    """
+    the project id to get step statuses for. If not provided, returns global step statuses
+    """
+    projectId: String
+  ): [StepStatus]
+
+  """
+  Returns the Project Settings of a Project.
+  ===
+  The Query below returns a Project Settings
+  <pre>
+  {
+      <b>getProjectSettings</b> ( projectIdOrKey: "10000" ) {
+          projectId,
+          testEnvironments,
+          testCoverageSettings {
+              coverableIssueTypeIds
+              epicIssuesRelation
+              issueSubTasksRelation
+              issueLinkTypeId
+              issueLinkTypeDirection
+          }
+          defectIssueTypes
+          testTypeSettings {
+              testTypes {
+                  id
+                  name
+                  kind
+              }
+              defaultTestTypeId
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getProjectSettings(
+    """
+    Project Id
+    """
+    projectIdOrKey: String
+  ): ProjectSettings
+
+  """
+  Returns the Project Settings of multiple Projects.
+  Only Projects that the user can access and that have Xray configured are returned.
+  Ids or keys that do not match a Project, or that belong to Projects without Xray configured, are reported in the warnings.
+  ===
+  The Query below returns the Project Settings of the Projects with id 10000 and key CALC
+  <pre>
+  {
+      <b>getProjectsSettings</b> ( projectIdsOrKeys: ["10000", "CALC"], limit: 100 ) {
+          total
+          start
+          limit
+          warnings
+          results {
+              projectId,
+              testEnvironments,
+              testCoverageSettings {
+                  coverableIssueTypeIds
+                  epicIssuesRelation
+                  issueSubTasksRelation
+                  issueLinkTypeId
+                  issueLinkTypeDirection
+              }
+              defectIssueTypes
+              testTypeSettings {
+                  testTypes {
+                      id
+                      name
+                      kind
+                  }
+                  defaultTestTypeId
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getProjectsSettings(
+    """
+    the ids or keys of the Projects. At least one is required.
+    """
+    projectIdsOrKeys: [String]
+
+    """
+    the maximum amount of Project Settings to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int
+  ): ProjectsSettingsResults
+
+  """
+  Returns the Issue Link Types
+  ===
+  The Query below returns all Issue Link Types
+  <pre>
+  {
+      <b>getIssueLinkTypes</b> {
+          id
+          name
+      }
+  }
+  </pre>
+  ===
+  """
+  getIssueLinkTypes: [IssueLinkType]
+
+  """
+  Returns the steps of the BDD Step Library.
+  Either projectId (steps of the library linked to that project) or testIssueId (steps used by that Test) must be provided. If both are provided, the Test must belong to the given project.
+  The optional search text is matched case-insensitively against the step definition (step parameter placeholders are normalized before matching) or description.
+  Deprecated steps are not returned. Only steps the user has permission to view are returned.
+  ===
+  The query below returns the first 10 steps of the BDD Step Library of the project 10000 that contain "login".
+  <pre>
+  {
+      <b>getBDDStepLibrary</b>(projectId: "10000", search: "login", limit: 10) {
+          total
+          start
+          limit
+          results {
+              id
+              definition
+              description
+              labels
+              lastModified
+              associatedTests
+              library {
+                  id
+                  name
+                  isGlobal
+                  projectIds
+              }
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the BDD Step Library steps used by the Test 12345.
+  <pre>
+  {
+      <b>getBDDStepLibrary</b>(testIssueId: "12345", limit: 100) {
+          total
+          results {
+              id
+              definition
+              associatedTests
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getBDDStepLibrary(
+    """
+    The project id. Either this or testIssueId must be provided.
+    """
+    projectId: String
+
+    """
+    Search text to match against the step definition or description.
+    """
+    search: String
+
+    """
+    Filter steps linked to a specific test issue. Either this or projectId must be provided.
+    """
+    testIssueId: String
+
+    """
+    The maximum amount of steps to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    The index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): BDDStepLibraryResults
+
+  """
+  Returns the steps of the Manual Step Library.
+  Either projectId or testIssueId must be provided. If both are provided, the Test must belong to the given project.
+  The optional search text is matched case-insensitively against the action, data, result, description and labels of the steps.
+  Only steps the user has permission to view are returned.
+  ===
+  The query below returns the first 10 steps of the Manual Step Library of the project 10000 that contain "login".
+  <pre>
+  {
+      <b>getManualStepLibrary</b>(projectId: "10000", search: "login", limit: 10) {
+          total
+          start
+          limit
+          results {
+              id
+              projectId
+              action
+              data
+              result
+              description
+              labels
+              customFields {
+                  id
+                  name
+                  value
+              }
+              associatedTests
+              dateModified
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The query below returns the Manual Step Library steps used by the Test 12345.
+  <pre>
+  {
+      <b>getManualStepLibrary</b>(testIssueId: "12345", limit: 100) {
+          total
+          results {
+              id
+              action
+              data
+              result
+              associatedTests
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  getManualStepLibrary(
+    """
+    The project id. Either this or testIssueId must be provided.
+    """
+    projectId: String
+
+    """
+    Search text to match against step fields (action, data, result, description, labels).
+    """
+    search: String
+
+    """
+    Filter steps linked to a specific test issue. Either this or projectId must be provided.
+    """
+    testIssueId: String
+
+    """
+    The maximum amount of steps to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    The index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): ManualStepLibraryResults
+}
+
+"""
+"""
+type FolderResults {
+  """
+  Folder name
+  """
+  name: String
+
+  """
+  Folder path
+  """
+  path: String
+
+  """
+  Folder issues count
+  """
+  issuesCount: Int
+
+  """
+  Folder tests count
+  """
+  testsCount: Int
+
+  """
+  Folder preconditions count
+  """
+  preconditionsCount: Int
+
+  """
+  Folder children
+  """
+  folders: JSON
+}
+
+"""
+The `JSON` scalar type represents JSON values as specified by [ECMA-404](http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-404.pdf).
+"""
+scalar JSON
+
+"""
+"""
+type SimpleFolderResults {
+  """
+  Folder name
+  """
+  name: String
+
+  """
+  Folder path
+  """
+  path: String
+
+  """
+  Folder tests count
+  """
+  testsCount: Int
+
+  """
+  Folder preconditions count
+  """
+  preconditionsCount: Int
+
+  """
+  Folder issues count
+  """
+  issuesCount: Int
+}
+
+"""
+Dataset type
+Represents a single Dataset entity with its metadata, parameters, and associated dataset rows.
+"""
+type Dataset {
+  """
+  Unique identifier of the Dataset.
+  """
+  id: String
+
+  """
+  The ID of the test issue associated with the Dataset.
+  """
+  testIssueId: String
+
+  """
+  The ID of the test execution issue associated with the Dataset.
+  """
+  testExecIssueId: String
+
+  """
+  The ID of the test plan issue associated with the Dataset.
+  """
+  testPlanIssueId: String
+
+  """
+  The ID of the test step associated with the Dataset (only for test step datasets).
+  """
+  testStepId: String
+
+  """
+  The ID of the call test issue (only for test step datasets).
+  """
+  callTestIssueId: String
+
+  """
+  Parameters of the Dataset, represented as an array of key-value pairs.
+  """
+  parameters: [Parameter]
+
+  """
+  The rows of the Dataset, representing combinatorial data.
+  """
+  rows: [DatasetRow]
+}
+
+"""
+Parameter type
+Represents a single parameter in the Dataset.
+"""
+type Parameter {
+  """
+  The name of the parameter.
+  """
+  name: String
+
+  """
+  The type of the parameter.
+  """
+  type: String
+
+  """
+  The ID of the project list associated with the parameter.
+  """
+  projectListId: String
+
+  """
+  Indicates whether the parameter supports combinations.
+  """
+  combinations: Boolean
+
+  """
+  The list of values for the parameter.
+  """
+  listValues: [String]
+}
+
+"""
+DatasetRow type
+Represents a single row in the Dataset, containing combinatorial data.
+"""
+type DatasetRow {
+  """
+  The order of the row in the Dataset.
+  """
+  order: Int
+
+  """
+  The values of the row, stored String array.
+  """
+  Values: [String]
+}
+
+"""
+Test issue type
+"""
+type Test {
+  """
+  Issue id of the Test issue.
+  """
+  issueId: String
+
+  """
+  Project id of the Test issue.
+  """
+  projectId: String
+
+  """
+  Test type of the Test issue.
+  """
+  testType: TestType
+
+  """
+  Step definition of the Test issue.
+  """
+  steps: [Step]
+
+  """
+  Unstructured definition of the Test issue.
+  """
+  unstructured: String
+
+  """
+  Gherkin definition of the Test issue.
+  """
+  gherkin: String
+
+  """
+  Test Repository folder of the Test.
+  """
+  folder: Folder
+
+  """
+  Dataset linked to the Test issue.
+  """
+  dataset: Dataset
+
+  """
+  Gherkin type of the Test issue.
+  Possible values: 'scenario' or 'scenario_outline'.
+  """
+  scenarioType: String
+
+  """
+  List of Precondition associated with the Test issue.
+  """
+  preconditions(
+    """
+    the ids of the Preconditions.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Preconditions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): PreconditionResults
+
+  """
+  List of Test Sets associated with the Test issue.
+  """
+  testSets(
+    """
+    the issue ids of the Test Sets
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Sets to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestSetResults
+
+  """
+  List of Test Plans associated with the Test issue.
+  """
+  testPlans(
+    """
+    the issue ids of the Test Plans
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Plans to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestPlanResults
+
+  """
+  List of Test Executions associated with the Test issue.
+  """
+  testExecutions(
+    """
+    the issue ids of the Test Executions
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Executions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestExecutionResults
+
+  """
+  List of Test Runs for the Test issue
+  """
+  testRuns(
+    """
+    the maximum amount of Test Runs to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunResults
+
+  """
+  List of Xray History results for the issue
+  """
+  history(
+    """
+    the maximum amount of entries to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): XrayHistoryResults
+
+  """
+  List of Test versions of the Test
+  """
+  testVersions(
+    """
+    the maximum amount of Test versions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+
+    """
+    if should include archived Test versions in the result.
+    """
+    archived: Boolean = true
+
+    """
+    to filter Test versions by Test Type
+    """
+    testTypeId: String
+  ): TestVersionResults
+
+  """
+  List of Coverable Issues associated with the Test issue
+  """
+  coverableIssues(
+    """
+    the issue ids of the Coverable Issues
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Coverable Issues to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): CoverableIssueResults
+
+  """
+  Extra Jira information of the Test issue.
+  """
+  jira(
+    """
+    List of the fields to be displayed.
+    Check the field '**fields**' of [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-issueIdOrKey-get) Jira endpoint for more information.
+    """
+    fields: [String]
+  ): JSON!
+
+  """
+  Status of the Test. This status can be calculated based on latest status, version or Test Plan.
+  """
+  status(
+    """
+    the environment for which to calculate the for status.
+    """
+    environment: String
+
+    """
+    whether the final statuses has precedence over non-final.
+    """
+    isFinal: Boolean = true
+
+    """
+    the version name for which to calculate the status for.
+    """
+    version: String
+
+    """
+    the Test Plan id for which to calculate the status for.
+    """
+    testPlan: String
+  ): TestStatusType
+
+  """
+  Date when the test was last modified.
+  """
+  lastModified: String
+}
+
+"""
+Test Type type
+"""
+type TestType {
+  """
+  Id of the Test Type.
+  """
+  id: String
+
+  """
+  Name of the Test Type.
+  """
+  name: String
+
+  """
+  Kind of the Test Type.
+  Possible values are "Gherkin", "Steps" or "Unstructured".
+  """
+  kind: String
+}
+
+"""
+Test Step type
+"""
+type Step {
+  """
+  Id of the Step.
+  """
+  id: String
+
+  """
+  Id of the Lib Step Library
+  """
+  libStepId: String
+
+  """
+  Action of the Step.
+  """
+  action: String
+
+  """
+  Data of the Step.
+  """
+  data: String
+
+  """
+  Result of the Step.
+  """
+  result: String
+
+  """
+  Attachments of the Step.
+  """
+  attachments: [Attachment]
+
+  """
+  Custom Fields of the Step.
+  """
+  customFields: [CustomStepField]
+
+  """
+  The issue id of the test being called in the step.
+  """
+  callTestIssueId: String
+
+  """
+  Call Test Parameter Assignments of the Step.
+  """
+  callTestParameterAssignments: [CallTestParameterAssignment]
+}
+
+"""
+Step Attachment type
+"""
+type Attachment {
+  """
+  Id of the attachment.
+  """
+  id: String
+
+  """
+  Filename of the attachment.
+  """
+  filename: String
+
+  """
+  If the file is stored in Jira.
+  """
+  storedInJira: Boolean
+
+  """
+  Download link of the attachment.
+  """
+  downloadLink: String
+}
+
+"""
+Step CustomField type
+"""
+type CustomStepField {
+  """
+  Id of the Custom Field.
+  """
+  id: String
+
+  """
+  Name of the Custom Field.
+  """
+  name: String
+
+  """
+  Value of the Custom Field.
+  """
+  value: JSON
+}
+
+"""
+Step Call Test Parameter Assignment type
+"""
+type CallTestParameterAssignment {
+  """
+  Name of the parameter.
+  """
+  parameter: String
+
+  """
+  Value of the parameter from the called test overridden dataset.
+  """
+  value: String
+}
+
+"""
+Test Repository folder type.
+"""
+type Folder {
+  """
+  Folder name
+  """
+  name: String
+
+  """
+  Folder path
+  """
+  path: String
+}
+
+"""
+Precondition Results type
+"""
+type PreconditionResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of Preconditions to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Precondition issue results.
+  """
+  results: [Precondition]
+}
+
+"""
+Precondition issue type
+"""
+type Precondition {
+  """
+  Id of the Precondition issue.
+  """
+  issueId: String
+
+  """
+  Project id of the Precondition issue.
+  """
+  projectId: String
+
+  """
+  Precondition Type of the Precondition issue.
+  """
+  preconditionType: TestType
+
+  """
+  Definition of the Precondition issue.
+  """
+  definition: String
+
+  """
+  List of the Tests associated with the Precondition issue.
+  """
+  tests(
+    """
+    the issue ids of the Tests.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestResults
+
+  """
+  List of the Test versions associated with the Precondition issue.
+  """
+  testVersions(
+    """
+    the maximum amount of Test versions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+
+    """
+    if should include archived Test versions in the result.
+    """
+    archived: Boolean = true
+
+    """
+    to filter Test versions by Test Type
+    """
+    testTypeId: String
+  ): TestVersionResults
+
+  """
+  List of Xray History results for the issue
+  """
+  history(
+    """
+    the maximum amount of entries to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): XrayHistoryResults
+
+  """
+  Extra Jira information of the Precondition Issue.
+  """
+  jira(
+    """
+    list of the fields to be displayed.
+    Check the field '**fields**' of [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-issueIdOrKey-get) Jira endpoint for more information.
+    """
+    fields: [String]
+  ): JSON
+
+  """
+  Date when the precondition was last modified.
+  """
+  lastModified: String
+
+  """
+  Test Repository folder of the Precondition.
+  """
+  folder: Folder
+}
+
+"""
+Test Results type
+"""
+type TestResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of Tests to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Test issue results.
+  """
+  results: [Test]
+
+  """
+  Warnings generated if you have a invalid Test
+  """
+  warnings: [String]
+}
+
+"""
+Test version results type
+"""
+type TestVersionResults {
+  """
+  Total amount of Test versions.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of Test versions to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Test version results.
+  """
+  results: [TestVersion]
+}
+
+"""
+"""
+type TestVersion {
+  """
+  Number of the Test version.
+  """
+  id: Int!
+
+  """
+  Name of the Test version.
+  """
+  name: String!
+
+  """
+  If is the default Test version.
+  """
+  default: Boolean!
+
+  """
+  If is an archived Test version.
+  """
+  archived: Boolean!
+
+  """
+  Test type of the Test version.
+  """
+  testType: TestType
+
+  """
+  Step definition of the Test version.
+  """
+  steps: [Step]
+
+  """
+  Unstructured definition of the Test version.
+  """
+  unstructured: String
+
+  """
+  Gherkin definition of the Test version.
+  """
+  gherkin: String
+
+  """
+  Gherkin type of the Test version.
+  Possible values: 'scenario' or 'scenario_outline'.
+  """
+  scenarioType: String
+
+  """
+  """
+  test: Test!
+
+  """
+  """
+  preconditions(
+    """
+    the ids of the Preconditions.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Preconditions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): PreconditionResults
+
+  """
+  List of Test Executions associated with the Test version.
+  """
+  testExecutions(
+    """
+    the issue ids of the Test Executions
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Executions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestExecutionResults
+
+  """
+  """
+  testRuns(
+    """
+    the maximum amount of Test Runs to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunResults
+
+  """
+  Date when the Test version was last modified.
+  """
+  lastModified: String
+}
+
+"""
+Test Execution Results Type
+"""
+type TestExecutionResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of Test Executions to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Test Execution issue results.
+  """
+  results: [TestExecution]
+}
+
+"""
+Test Execution issue type
+"""
+type TestExecution {
+  """
+  Id of the Test Execution issue.
+  """
+  issueId: String
+
+  """
+  Project id of the Test Execution issue.
+  """
+  projectId: String
+
+  """
+  Test Environments of the Test Execution.
+  """
+  testEnvironments: [String]
+
+  """
+  List of Tests associated with the Test Execution Issue.
+  """
+  tests(
+    """
+    the issue ids of the Tests.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestResults
+
+  """
+  List of Test Plans associated with the Test Execution Issue.
+  """
+  testPlans(
+    """
+    Ids of the Test Plans.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Plans to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestPlanResults
+
+  """
+  List of Test Runs for the Test Execution Issue.
+  """
+  testRuns(
+    """
+    the maximum amount of tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunResults
+
+  """
+  List of Xray History results for the issue
+  """
+  history(
+    """
+    the maximum amount of entries to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): XrayHistoryResults
+
+  """
+  Extra Jira information of the Test Execution Issue.
+  """
+  jira(
+    """
+    List of the fields to be displayed.
+    Check the field '**fields**' of [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-issueIdOrKey-get) Jira endpoint for more information.
+    """
+    fields: [String]
+  ): JSON
+
+  """
+  Date when the test exec was last modified.
+  """
+  lastModified: String
+}
+
+"""
+Test Plan Results type
+"""
+type TestPlanResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of Test Plans to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Test Plan issue results.
+  """
+  results: [TestPlan]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Test Plan issue type
+"""
+type TestPlan {
+  """
+  Id of the Test Plan issue.
+  """
+  issueId: String
+
+  """
+  Project id of the Test Plan issue.
+  """
+  projectId: String
+
+  """
+  List of Tests associated with the Test Plan issue.
+  """
+  tests(
+    """
+    the issue ids of the Tests.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestResults
+
+  """
+  List of Test Executions associated with the Test Plan issue.
+  """
+  testExecutions(
+    """
+    issue ids of the Test Executions.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestExecutionResults
+
+  """
+  List of Xray History results for the issue
+  """
+  history(
+    """
+    the maximum amount of entries to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): XrayHistoryResults
+
+  """
+  Extra Jira information of the Test Plan issue.
+  """
+  jira(
+    """
+    list of the fields to be displayed.
+    Check the field '**fields**' of [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-issueIdOrKey-get) Jira endpoint for more information.
+    """
+    fields: [String]
+  ): JSON
+
+  """
+  Folder structure of the Test Plan.
+  """
+  folders: FolderResults
+
+  """
+  Date when the test plan was last modified.
+  """
+  lastModified: String
+}
+
+"""
+Xray History Results type
+"""
+type XrayHistoryResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of History results to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Precondition issue results.
+  """
+  results: [XrayHistoryEntry]
+}
+
+"""
+Xray History Entry type
+"""
+type XrayHistoryEntry {
+  """
+  Test Version that the changes refer to (if applicable).
+  """
+  version: String
+
+  """
+  User that performed the change(s).
+  """
+  user: String
+
+  """
+  Date of change(s).
+  """
+  date: String
+
+  """
+  Action performed.
+  """
+  action: String
+
+  """
+  Details of the change(s).
+  """
+  changes: [Changes]
+}
+
+"""
+Xray History Changes type
+"""
+type Changes {
+  """
+  Field the change refers to.
+  """
+  field: String
+
+  """
+  Change details.
+  """
+  change: String
+}
+
+"""
+Test Run Results type
+"""
+type TestRunResults {
+  """
+  Total amount of Test Runs.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of Test Runs to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Test Run results.
+  """
+  results: [TestRun]
+}
+
+"""
+Test Run type
+"""
+type TestRun {
+  """
+  Id of the Test Run.
+  """
+  id: String
+
+  """
+  Status of the Test Run.
+  """
+  status: Status
+
+  """
+  Generic definition of the Test issue.
+  """
+  unstructured: String
+
+  """
+  Cucumber definition of the Test issue.
+  """
+  gherkin: String
+
+  """
+  Cucumber Type definition of the Test Run.
+  """
+  scenarioType: String
+
+  """
+  Comment definition of the Test Run.
+  """
+  comment: String
+
+  """
+  Started On date of the Test Run.
+  """
+  startedOn: String
+
+  """
+  Evidence of the Test Run.
+  """
+  evidence: [Evidence]
+
+  """
+  Defects of the Test Run.
+  """
+  defects: [String]
+
+  """
+  Step definition of the Test Run.
+  """
+  steps: [TestRunStep]
+
+  """
+  Examples of the Test Run.
+  """
+  examples: [Example]
+
+  """
+  Results of the Test Run.
+  """
+  results: [Result]
+
+  """
+  Test Type of the Test Run.
+  """
+  testType: TestType
+
+  """
+  User's account id that executed the Test Run.
+  """
+  executedById: String
+
+  """
+  User's account id assigned to the Test Run. This is user assigned to the Test Run, not taking into account the assignee of the test execution.
+  """
+  assigneeId: String
+
+  """
+  Finished On date of the Test Run.
+  """
+  finishedOn: String
+
+  """
+  Preconditions of the Test Run.
+  """
+  preconditions(
+    """
+    the maximum amount of Preconditions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunPreconditionResults
+
+  """
+  Test of the Test Run.
+  """
+  test: Test
+
+  """
+  Test version of the Test Run.
+  """
+  testVersion: TestVersion
+
+  """
+  Test Execution of the Test Run.
+  """
+  testExecution: TestExecution
+
+  """
+  Date when the test run was last modified.
+  """
+  lastModified: String
+
+  """
+  Custom Fields of the Test Run.
+  """
+  customFields: [TestRunCustomFieldValue]
+
+  """
+  Parameters of the Test Run.
+  """
+  parameters: [TestRunParameter]
+
+  """
+  Iterations of the Test Run.
+  """
+  iterations(
+    """
+    the maximum amount of iterations to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunIterationResults
+
+  """
+  Chronological activity log of the Test Run, ordered from most recent to oldest.
+  """
+  activity(
+    """
+    The maximum amount of activity entries to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    The index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunActivityResults
+}
+
+"""
+Status Type
+"""
+type Status {
+  """
+  Name of the Status.
+  """
+  name: String
+
+  """
+  Description of the Status.
+  """
+  description: String
+
+  """
+  Whether the Status is final or not.
+  """
+  final: Boolean
+
+  """
+  Color of the Status.
+  """
+  color: String
+
+  """
+  Coverage mapping of the Status.
+  """
+  coverageStatus: String
+}
+
+"""
+Evidence Type
+"""
+type Evidence {
+  """
+  Id of the Evidence.
+  """
+  id: String
+
+  """
+  Filename of the Evidence.
+  """
+  filename: String
+
+  """
+  If file is stored in Jira
+  """
+  storedInJira: Boolean
+
+  """
+  Download link of the Evidence.
+  """
+  downloadLink: String
+
+  """
+  File size in bytes.
+  """
+  size: Int
+
+  """
+  Evidence creation timestamp.
+  """
+  createdOn: String
+}
+
+"""
+Test Run Step Type
+"""
+type TestRunStep {
+  """
+  Id of the Test Run Step.
+  """
+  id: String
+
+  """
+  Status of the Test Run Step.
+  """
+  status: StepStatus
+
+  """
+  Action of the Test Run Step.
+  """
+  action: String
+
+  """
+  Data of the Test Run Step.
+  """
+  data: String
+
+  """
+  Result of the Test Run Step.
+  """
+  result: String
+
+  """
+  Custom Fields of the Test Run Step.
+  """
+  customFields: [TestRunCustomStepField]
+
+  """
+  Comment of the Test Run Step.
+  """
+  comment: String
+
+  """
+  Evidence of the Test Run Step.
+  """
+  evidence: [Evidence]
+
+  """
+  Attachments of the Test Run Step.
+  """
+  attachments: [Attachment]
+
+  """
+  Defects of the Test Run Step.
+  """
+  defects: [String]
+
+  """
+  Actual Result of the Test Run Step.
+  """
+  actualResult: String
+}
+
+"""
+Step Status Type
+"""
+type StepStatus {
+  """
+  Name of the Status.
+  """
+  name: String
+
+  """
+  Description of the Status.
+  """
+  description: String
+
+  """
+  Color of the Status.
+  """
+  color: String
+
+  """
+  The test status to which the step status is mapped to.
+  """
+  testStatus: Status
+}
+
+"""
+Step CustomField type
+"""
+type TestRunCustomStepField {
+  """
+  Id of the Custom Field.
+  """
+  id: String
+
+  """
+  Name of the Custom Field.
+  """
+  name: String
+
+  """
+  Value of the Custom Field.
+  """
+  value: JSON
+}
+
+"""
+Example Type
+"""
+type Example {
+  """
+  Id of the Example.
+  """
+  id: String
+
+  """
+  Status of the Example.
+  """
+  status: StepStatus
+
+  """
+  Duration of the Example.
+  """
+  duration: Float
+}
+
+"""
+Result Type
+"""
+type Result {
+  """
+  Output if exist an error or a failure (JUNIT, XUNIT, NUNIT, TESTNG)
+  """
+  log: String
+
+  """
+  Examples of the Result.
+  """
+  examples: [ResultsExample]
+
+  """
+  Whether or not the Result was imported.
+  """
+  wasImported: String
+
+  """
+  Duration of the Result.
+  """
+  duration: Float
+
+  """
+  Status of the Result.
+  """
+  status: StepStatus
+
+  """
+  Name of the Result.
+  """
+  name: String
+
+  """
+  Hooks of the Results.
+  """
+  hooks: [ResultsStep]
+
+  """
+  Backgrounds of the Results.
+  """
+  backgrounds: [ResultsStep]
+
+  """
+  Steps of the Results.
+  """
+  steps: [ResultsStep]
+}
+
+"""
+Results Example Type
+"""
+type ResultsExample {
+  """
+  Whether or not the Result was imported.
+  """
+  wasImported: String
+
+  """
+  Duration of the Result.
+  """
+  duration: Float
+
+  """
+  Status of the Result.
+  """
+  status: StepStatus
+
+  """
+  Hooks of the Results.
+  """
+  hooks: [ResultsStep]
+
+  """
+  Backgrounds of the Results.
+  """
+  backgrounds: [ResultsStep]
+
+  """
+  Steps of the Results.
+  """
+  steps: [ResultsStep]
+}
+
+"""
+Results Step
+"""
+type ResultsStep {
+  """
+  If a gherkin step, keyword of the gherkin step.
+  """
+  keyword: String
+
+  """
+  Name of the step.
+  """
+  name: String
+
+  """
+  Embeddings of the step.
+  """
+  embeddings: [ResultsEmbedding]
+
+  """
+  Duration of the step.
+  """
+  duration: Float
+
+  """
+  Error of the step.
+  """
+  error: String
+
+  """
+  Status of the step.
+  """
+  status: StepStatus
+
+  """
+  If a Robot step, output of the Robot step.
+  """
+  log: String
+}
+
+"""
+Results Embedding
+"""
+type ResultsEmbedding {
+  """
+  Filename of the Embedding.
+  """
+  filename: String
+
+  """
+  Mime Type of the Embedding.
+  """
+  mimeType: String
+
+  """
+  Data of the Embedding. Base64 format.
+  """
+  data: String
+
+  """
+  Link to download the embedding if no data is present
+  """
+  downloadLink: String
+}
+
+"""
+Precondition Results type
+"""
+type TestRunPreconditionResults {
+  """
+  Total amount of preconditions.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of Preconditions to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Precondition results.
+  """
+  results: [TestRunPrecondition]
+}
+
+"""
+Test Run Precondition type
+"""
+type TestRunPrecondition {
+  """
+  Precondition of the Test Run.
+  """
+  preconditionRef: Precondition
+
+  """
+  Precondition definition.
+  """
+  definition: String
+}
+
+"""
+Custom Fields Type
+"""
+type TestRunCustomFieldValue {
+  """
+  """
+  id: String
+
+  """
+  """
+  name: String
+
+  """
+  """
+  values: JSON
+}
+
+"""
+Test Run parameter type
+"""
+type TestRunParameter {
+  """
+  """
+  name: String
+
+  """
+  """
+  value: String
+}
+
+"""
+Test Run iterations results type
+"""
+type TestRunIterationResults {
+  """
+  Total amount of iterations.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of iterations to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Iteration results.
+  """
+  results: [TestRunIteration]
+}
+
+"""
+Test Run iteration type
+"""
+type TestRunIteration {
+  """
+  Rank of the iteration.
+  """
+  rank: String
+
+  """
+  Parameters of the iteration.
+  """
+  parameters: [TestRunParameter]
+
+  """
+  Status of the iteration.
+  """
+  status: StepStatus
+
+  """
+  Step results of the iteration.
+  """
+  stepResults(
+    """
+    the maximum amount of step results to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunIterationStepResults
+}
+
+"""
+Test Run iteration step results results type
+"""
+type TestRunIterationStepResults {
+  """
+  Total amount of steps.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of step results to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Step results.
+  """
+  results: [TestRunIterationStepResult]
+}
+
+"""
+Test Run iteration step result type
+"""
+type TestRunIterationStepResult {
+  """
+  Id of the Test Run step.
+  """
+  id: String
+
+  """
+  Status of the Test Run step.
+  """
+  status: StepStatus
+
+  """
+  Comment of the Test Run step.
+  """
+  comment: String
+
+  """
+  Evidence of the Test Run step.
+  """
+  evidence: [Evidence]
+
+  """
+  Defects of the Test Run step.
+  """
+  defects: [String]
+
+  """
+  Actual Result of the Test Run step.
+  """
+  actualResult: String
+}
+
+"""
+Test Run Activity Results type
+"""
+type TestRunActivityResults {
+  """
+  Total amount of activity entries.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of activity entries to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Activity entries ordered from most recent to oldest.
+  """
+  results: [TestRunActivityItem]
+}
+
+"""
+Test Run Activity Item type. Represents a single recorded change to a Test Run, matching the entries displayed in the UI Activity section.
+"""
+type TestRunActivityItem {
+  """
+  Account id of the user who performed the action.
+  """
+  accountId: String
+
+  """
+  The field that was changed. One of: status, comment, assignee, started on, finished on, defect, evidences, actual result, custom field, timer, executedBy, server_result_import.
+  """
+  field: String
+
+  """
+  The previous value before the change (for single-value changes such as status, comment, assignee).
+  """
+  oldValue: String
+
+  """
+  The new value after the change (for single-value changes such as status, comment, assignee).
+  """
+  newValue: String
+
+  """
+  Values that were added in this activity entry (used for defects added, evidence added, and timer events).
+  """
+  addedValues: [String]
+
+  """
+  Value that was removed in this activity entry (used for defect removed, evidence removed).
+  """
+  removedValue: String
+
+  """
+  Id of the step if the change was on a specific step; null for test-run-level changes.
+  """
+  stepId: String
+
+  """
+  Id of the example/scenario if the change was on a specific example; null otherwise.
+  """
+  exampleId: String
+
+  """
+  Name of the custom field when field is 'custom field'.
+  """
+  customField: String
+
+  """
+  Timestamp when this activity entry was recorded.
+  """
+  date: String
+
+  """
+  One-based iteration rank if the change was on a specific iteration; null otherwise. Matches the iterationRank argument used by other Test Run mutations.
+  """
+  iterationRank: String
+}
+
+"""
+Test Set Results
+"""
+type TestSetResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  Index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  Maximum amount of test sets to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Test Set issue results.
+  """
+  results: [TestSet]
+}
+
+"""
+Test Set type
+"""
+type TestSet {
+  """
+  Issue id of the Test Set Issue.
+  """
+  issueId: String
+
+  """
+  Project id of the Test Set Issue.
+  """
+  projectId: String
+
+  """
+  List of Tests associated with the Test Set Issue.
+  """
+  tests(
+    """
+    Ids of the Tests.
+    """
+    issueIds: [String]
+
+    """
+    Maximum amount of tests to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    Index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestResults
+
+  """
+  List of Xray History results for the issue
+  """
+  history(
+    """
+    the maximum amount of entries to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): XrayHistoryResults
+
+  """
+  Extra Jira information of the Test Set Issue.
+  """
+  jira(
+    """
+    List of the fields to be displayed.
+    Check the field '**fields**' of [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-issueIdOrKey-get) Jira endpoint for more information.
+    """
+    fields: [String]
+  ): JSON
+
+  """
+  Date when the test set was last modified.
+  """
+  lastModified: String
+}
+
+"""
+Coverable Issue Results type
+"""
+type CoverableIssueResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of Coverable Issues to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Test issue results.
+  """
+  results: [CoverableIssue]
+
+  """
+  Warnings generated if you have a invalid Coverable Issue
+  """
+  warnings: [String]
+}
+
+"""
+"""
+type CoverableIssue {
+  """
+  Issue id of the Coverable Issue Issue.
+  """
+  issueId: String
+
+  """
+  List of Tests associated with the Coverable Issue issue.
+
+  Arguments
+  issueIds: the issue ids of the Tests.
+  limit: the maximum amount of tests to be returned. The maximum is 100.
+  start: the index of the first item to return in the page of results (page offset).
+  """
+  tests(
+    """
+    """
+    issueIds: [String]
+
+    """
+    """
+    limit: Int!
+
+    """
+    """
+    start: Int
+  ): TestResults
+
+  """
+  Extra Jira information of the Coverable issue.
+
+  Arguments
+  fields: List of the fields to be displayed.
+  """
+  jira(
+    """
+    """
+    fields: [String]
+  ): JSON!
+
+  """
+  Test Coverage Status of the Coverable Issue. This status can be calculated based on latest status, version or Test Plan.
+
+  Arguments
+  environment: the environment for which to calculate the for status.
+  isFinal: whether the final statuses has precedence over non-final.
+  version: the version name for which to calculate the status for.
+  testPlan: the Test Plan issue id for which to calculate the status for.
+  """
+  status(
+    """
+    """
+    environment: String
+
+    """
+    """
+    isFinal: Boolean
+
+    """
+    """
+    version: String
+
+    """
+    """
+    testPlan: String
+  ): CoverageStatus
+}
+
+"""
+"""
+type CoverageStatus {
+  """
+  Name of the Coverage Status
+  """
+  name: String
+
+  """
+  Description of the Coverage Status
+  """
+  description: String
+
+  """
+  Color of the Coverage Status
+  """
+  color: String
+}
+
+"""
+Test Status Type
+"""
+type TestStatusType {
+  """
+  Name of the Test Status.
+  """
+  name: String
+
+  """
+  Description of the Test Status.
+  """
+  description: String
+
+  """
+  Whether the status is final or not.
+  """
+  final: Boolean
+
+  """
+  Color of the Test Status.
+  """
+  color: String
+}
+
+"""
+Test Type input
+"""
+input TestTypeInput {
+  """
+  Id of the Test Type.
+  """
+  id: String
+
+  """
+  Name of the Test Type.
+  """
+  name: String
+
+  """
+  Kind of the Test Type.
+  Possible values are "Gherkin", "Steps" or "Unstructured".
+  """
+  kind: String
+}
+
+"""
+Folder Search input
+"""
+input FolderSearchInput {
+  """
+  Path of the Folder.
+  """
+  path: String!
+
+  """
+  Test Plan id of the Folder.
+  """
+  testPlanId: String
+
+  """
+  Whether descendant folders should be included in the search.
+  """
+  includeDescendants: Boolean
+}
+
+"""
+Expaded test issue type
+"""
+type ExpandedTest {
+  """
+  Issue id of the Test issue.
+  """
+  issueId: String
+
+  """
+  Version id of the Test issue.
+  """
+  versionId: Int
+
+  """
+  Project id of the Test issue.
+  """
+  projectId: String
+
+  """
+  Test type of the Test issue.
+  """
+  testType: TestType
+
+  """
+  Unstructured definition of the Test issue.
+  """
+  unstructured: String
+
+  """
+  Gherkin definition of the Test issue.
+  """
+  gherkin: String
+
+  """
+  Test Repository folder of the Test.
+  """
+  folder: Folder
+
+  """
+  Dataset linked to the Test issue.
+  """
+  dataset: Dataset
+
+  """
+  Gherkin type of the Test issue.
+  Possible values: 'scenario' or 'scenario_outline'.
+  """
+  scenarioType: String
+
+  """
+  List of Precondition associated with the Test issue.
+  """
+  preconditions(
+    """
+    the ids of the Preconditions.
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Preconditions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): PreconditionResults
+
+  """
+  List of Test Sets associated with the Test issue.
+  """
+  testSets(
+    """
+    the issue ids of the Test Sets
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Sets to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestSetResults
+
+  """
+  List of Test Plans associated with the Test issue.
+  """
+  testPlans(
+    """
+    the issue ids of the Test Plans
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Plans to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestPlanResults
+
+  """
+  List of Test Executions associated with the Test issue.
+  """
+  testExecutions(
+    """
+    the issue ids of the Test Executions
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Test Executions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestExecutionResults
+
+  """
+  List of Test Runs for the Test issue
+  """
+  testRuns(
+    """
+    the maximum amount of Test Runs to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): TestRunResults
+
+  """
+  List of Test versions of the Test
+  """
+  testVersions(
+    """
+    the maximum amount of Test versions to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+
+    """
+    if should include archived Test versions in the result.
+    """
+    archived: Boolean = true
+
+    """
+    to filter Test versions by Test Type
+    """
+    testTypeId: String
+  ): TestVersionResults
+
+  """
+  List of Xray History results for the issue
+  """
+  history(
+    """
+    the maximum amount of entries to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): XrayHistoryResults
+
+  """
+  List of Coverable Issues associated with the Test issue
+  """
+  coverableIssues(
+    """
+    the issue ids of the Coverable Issues
+    """
+    issueIds: [String]
+
+    """
+    the maximum amount of Coverable Issues to be returned. The maximum is 100.
+    """
+    limit: Int!
+
+    """
+    the index of the first item to return in the page of results (page offset).
+    """
+    start: Int = 0
+  ): CoverableIssueResults
+
+  """
+  Extra Jira information of the Test issue.
+  """
+  jira(
+    """
+    List of the fields to be displayed.
+    Check the field '**fields**' of [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-issueIdOrKey-get) Jira endpoint for more information.
+    """
+    fields: [String]
+  ): JSON!
+
+  """
+  Status of the Test. This status can be calculated based on latest status, version or Test Plan.
+  """
+  status(
+    """
+    the environment for which to calculate the for status.
+    """
+    environment: String
+
+    """
+    whether the final statuses has precedence over non-final.
+    """
+    isFinal: Boolean = true
+
+    """
+    the version name for which to calculate the status for.
+    """
+    version: String
+
+    """
+    the Test Plan id for which to calculate the status for.
+    """
+    testPlan: String
+  ): TestStatusType
+
+  """
+  Date when the test was last modified.
+  """
+  lastModified: String
+
+  """
+  Expanded step definition of the test.
+  """
+  steps: [ExpandedStep]
+
+  """
+  Warnings generated while expanding the test steps.
+  """
+  warnings: [String]
+}
+
+"""
+Expanded test step type
+"""
+type ExpandedStep {
+  """
+  Id of the Step.
+  """
+  id: String
+
+  """
+  Id of the Lib Step Library
+  """
+  libStepId: String
+
+  """
+  Action of the Step.
+  """
+  action: String
+
+  """
+  Data of the Step.
+  """
+  data: String
+
+  """
+  Result of the Step.
+  """
+  result: String
+
+  """
+  Attachments of the Step.
+  """
+  attachments: [Attachment]
+
+  """
+  Custom Fields of the Step.
+  """
+  customFields: [CustomStepField]
+
+  """
+  The issue id of the called test with the step
+  """
+  calledTestIssueId: String
+
+  """
+  The issue id of the test calling the step
+  """
+  parentTestIssueId: String
+}
+
+"""
+Test with Version input
+"""
+input TestWithVersionInput {
+  """
+  Issue id of the Test issue.
+  """
+  issueId: String
+
+  """
+  Test Version id of the Test Issue
+  """
+  versionId: Int
+}
+
+"""
+Expanded tests results type
+"""
+type ExpandedTestResults {
+  """
+  Total amount of issues.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of Tests to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Expanded test issue results.
+  """
+  results: [ExpandedTest]
+}
+
+"""
+Folder Search input
+"""
+input PreconditionFolderSearchInput {
+  """
+  Path of the Folder.
+  """
+  path: String!
+
+  """
+  Whether descendant folders should be included in the search.
+  """
+  includeDescendants: Boolean
+}
+
+"""
+Project Settings type
+"""
+type ProjectSettings {
+  """
+  Project id.
+  """
+  projectId: String
+
+  """
+  Test Environments.
+  """
+  testEnvironments: [String]
+
+  """
+  Test Coverage Settings.
+  """
+  testCoverageSettings: ProjectSettingsTestCoverage
+
+  """
+  Defect Issue Types.
+  """
+  defectIssueTypes: [String]
+
+  """
+  Test Type Settings.
+  """
+  testTypeSettings: ProjectSettingsTestType
+
+  """
+  Test Step Settings.
+  """
+  testStepSettings: ProjectSettingsTestStepSettings
+
+  """
+  Test Run Custom Fields Settings.
+  """
+  testRunCustomFieldSettings: ProjectSettingsTestRunCustomFields
+}
+
+"""
+Project Test Coverage Settings type
+"""
+type ProjectSettingsTestCoverage {
+  """
+  Coverable issue type ids
+  """
+  coverableIssueTypeIds: [String]
+
+  """
+  Epic - Issues(Stories) relation
+  """
+  epicIssuesRelation: Boolean
+
+  """
+  Issue - Sub-tasks relation
+  """
+  issueSubTasksRelation: Boolean
+
+  """
+  Issue Link Type Id
+  """
+  issueLinkTypeId: String
+
+  """
+  Issue Link Type Direction
+  """
+  issueLinkTypeDirection: String
+}
+
+"""
+Project Test Type Settings type
+"""
+type ProjectSettingsTestType {
+  """
+  Test Types
+  """
+  testTypes: [TestType]
+
+  """
+  Default Test Type Id
+  """
+  defaultTestTypeId: String
+}
+
+"""
+Project Test Step Settings type
+"""
+type ProjectSettingsTestStepSettings {
+  """
+  Fields
+  """
+  fields: [ProjectSettingsTestStepField]
+}
+
+"""
+Project Test Step Field Settings type
+"""
+type ProjectSettingsTestStepField {
+  """
+  Id
+  """
+  id: String
+
+  """
+  Name
+  """
+  name: String
+
+  """
+  Type
+  """
+  type: String
+
+  """
+  Is the field required
+  """
+  required: Boolean
+
+  """
+  Is the field disabled
+  """
+  disabled: Boolean
+
+  """
+  Values
+  """
+  values: [String]
+}
+
+"""
+Project Test Run Custom Field Field Settings type
+"""
+type ProjectSettingsTestRunCustomFields {
+  """
+  Fields
+  """
+  fields: [ProjectSettingsTestRunCustomField]
+}
+
+"""
+Project Test Run Custom Field Settings type
+"""
+type ProjectSettingsTestRunCustomField {
+  """
+  Id
+  """
+  id: String
+
+  """
+  Name
+  """
+  name: String
+
+  """
+  Type
+  """
+  type: String
+
+  """
+  Is the field required
+  """
+  required: Boolean
+
+  """
+  Values
+  """
+  values: [String]
+}
+
+"""
+"""
+type ProjectsSettingsResults {
+  """
+  Total amount of projects.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of Projects to be returned. The maximum is 100.
+  """
+  limit: Int
+
+  """
+  Project Settings results.
+  """
+  results: [ProjectSettings]
+
+  """
+  Warnings generated during the query.
+  """
+  warnings: [String]
+}
+
+"""
+Issue Link Type type
+"""
+type IssueLinkType {
+  """
+  Name of Issue Link Type
+  """
+  name: String
+
+  """
+  Id of Issue Link Type
+  """
+  id: String
+}
+
+"""
+BDD Step Library Results type
+"""
+type BDDStepLibraryResults {
+  """
+  Total amount of steps.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of steps to be returned.
+  """
+  limit: Int
+
+  """
+  BDD step library results.
+  """
+  results: [BDDStepLibraryStep]
+}
+
+"""
+BDD Step Library Step type
+"""
+type BDDStepLibraryStep {
+  """
+  Id of the step.
+  """
+  id: String
+
+  """
+  Step definition text.
+  """
+  definition: String
+
+  """
+  Description of the step.
+  """
+  description: String
+
+  """
+  Library this step belongs to.
+  """
+  library: BDDLibraryInfo
+
+  """
+  Labels of the step.
+  """
+  labels: [String]
+
+  """
+  Date when the step was last modified.
+  """
+  lastModified: String
+
+  """
+  Test issues that use this step.
+  """
+  associatedTests: [String]
+}
+
+"""
+BDD Steps Library info type
+"""
+type BDDLibraryInfo {
+  """
+  Id of the library.
+  """
+  id: String
+
+  """
+  Name of the library (only set for global libraries).
+  """
+  name: String
+
+  """
+  Whether this is a global library.
+  """
+  isGlobal: Boolean
+
+  """
+  Project ids linked to this library.
+  """
+  projectIds: [String]
+}
+
+"""
+Manual Step Library Results type
+"""
+type ManualStepLibraryResults {
+  """
+  Total amount of steps.
+  """
+  total: Int
+
+  """
+  The index of the first item to return in the page of results (page offset).
+  """
+  start: Int
+
+  """
+  The maximum amount of steps to be returned.
+  """
+  limit: Int
+
+  """
+  Manual step library results.
+  """
+  results: [ManualStepLibraryStep]
+}
+
+"""
+Manual Step Library Step type
+"""
+type ManualStepLibraryStep {
+  """
+  Id of the step.
+  """
+  id: String
+
+  """
+  Project id the step belongs to.
+  """
+  projectId: String
+
+  """
+  Action of the step.
+  """
+  action: String
+
+  """
+  Data of the step.
+  """
+  data: String
+
+  """
+  Result of the step.
+  """
+  result: String
+
+  """
+  Description of the step.
+  """
+  description: String
+
+  """
+  Labels of the step.
+  """
+  labels: [String]
+
+  """
+  Custom Fields of the step.
+  """
+  customFields: [CustomStepField]
+
+  """
+  Test issues that use this step.
+  """
+  associatedTests: [String]
+
+  """
+  Date when the step was last modified.
+  """
+  dateModified: String
+}
+
+"""
+"""
+type Mutation {
+  """
+  Mutation used to create a new Folder.
+  ===
+  The mutation below will create a new Folder.
+  <pre>
+  mutation {
+      <b>createFolder</b>(
+          projectId: "10000",
+          path: "/generic"
+      ) {
+          folder {
+              name
+              path
+              testsCount
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will create a new Folder and add tests to it.
+  <pre>
+  mutation {
+      <b>createFolder</b>(
+          projectId: "10000",
+          path: "/generic",
+          testIssueIds: ["10002","12324","12345"]
+      ) {
+          folder {
+              name
+              path
+              testsCount
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will create a new Folder and add tests and/or preconditions to it.
+  <pre>
+  mutation {
+      <b>createFolder</b>(
+          projectId: "10000",
+          path: "/generic",
+          issueIds: ["10002","12324","12345"]
+      ) {
+          folder {
+              name
+              path
+              testsCount
+              issuesCount
+              preconditionsCount
+          }
+          warnings
+      }
+  }
+  </pre>
+  <b>Note</b>: Use createFolder with <b>testIssueIds</b> (in which all ids must be from Tests)
+  OR with <b>issueIds</b> (which can be eiter Test ids and/or Precondition ids), but not with both.
+  ===
+  """
+  createFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the path of the Folder.
+    """
+    path: String!
+
+    """
+    the Test ids to add to the Folder.
+    """
+    testIssueIds: [String]
+
+    """
+    the Test or Precondition ids to add to the Folder.
+    """
+    issueIds: [String]
+  ): ActionFolderResult
+
+  """
+  Mutation used to delete a Folder.
+  ===
+  The mutation below will delete a Folder.
+  <pre>
+  mutation {
+      <b>deleteFolder</b>(
+          projectId: "10000",
+          path: "/generic"
+      )
+  }
+  </pre>
+  ===
+  """
+  deleteFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the path of the Folder.
+    """
+    path: String!
+  ): String
+
+  """
+  Mutation used to rename a Folder.
+  ===
+  The mutation below will rename a Folder.
+  <pre>
+  mutation {
+      <b>renameFolder</b>(
+          projectId: "10000",
+          path: "/generic",
+          newName: "Junit"
+      ) {
+          folder {
+              name
+              path
+              testsCount
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  renameFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the path of the Folder.
+    """
+    path: String!
+
+    """
+    the new name of the Folder.
+    """
+    newName: String!
+  ): ActionFolderResult
+
+  """
+  Mutation used to move a Folder.
+  ===
+  The mutation below will move a Folder.
+  <pre>
+  mutation {
+      <b>moveFolder</b>(
+          projectId: "10000",
+          path: "/generic",
+          destinationPath: "/testType"
+      ) {
+          folder {
+              name
+              path
+              testsCount
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  moveFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the path of the Folder.
+    """
+    path: String!
+
+    """
+    the new path of the Folder.
+    """
+    destinationPath: String!
+
+    """
+    the index of where to insert the folder in.
+    """
+    index: Int
+  ): ActionFolderResult
+
+  """
+  Mutation used to add tests to a Folder.
+  ===
+  The mutation below will add tests to a Folder.
+  <pre>
+  mutation {
+      <b>addTestsToFolder</b>(
+          projectId: "10000",
+          path: "/generic",
+          testIssueIds: ["10002","12324","12345"]
+      ) {
+          folder {
+              name
+              path
+              testsCount
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestsToFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the path of the Folder.
+    """
+    path: String!
+
+    """
+    the Test ids to add to the Folder.
+    """
+    testIssueIds: [String]!
+
+    """
+    the index of where to insert the Tests in.
+    """
+    index: Int
+  ): ActionFolderResult
+
+  """
+  Mutation used to add issues to a Folder.
+  ===
+  The mutation below will add issues to a Folder.
+  <pre>
+  mutation {
+      <b>addIssuesToFolder</b>(
+          projectId: "10000",
+          path: "/generic",
+          issueIds: ["10002","12324","12345"]
+      ) {
+          folder {
+              name
+              path
+              issuesCount
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  addIssuesToFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String!
+
+    """
+    the path of the Folder.
+    """
+    path: String!
+
+    """
+    the Test or Precondition ids to add to the Folder.
+    """
+    issueIds: [String]!
+
+    """
+    the index of where to insert the Tests in.
+    """
+    index: Int
+  ): ActionFolderResult
+
+  """
+  Mutation used to remove tests from Folder.
+  ===
+  The mutation below will remove tests from a Folder.
+  <pre>
+  mutation {
+      <b>removeTestsFromFolder</b>(
+          projectId: "10000",
+          testIssueIds: ["10002","12324","12345"]
+      )
+  }
+  </pre>
+  ===
+  """
+  removeTestsFromFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String
+
+    """
+    the Test Plan id of the Folder.
+    """
+    testPlanId: String
+
+    """
+    the Test ids to remove from the Folder.
+    """
+    testIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to remove issues from Folder.
+  ===
+  The mutation below will remove issues from a Folder.
+  <pre>
+  mutation {
+      <b>removeIssuesFromFolder</b>(
+          projectId: "10000",
+          issueIds: ["10002","12324","12345"]
+      )
+  }
+  </pre>
+  ===
+  """
+  removeIssuesFromFolder(
+    """
+    the project id of the Folder.
+    """
+    projectId: String!
+
+    """
+    the Test or Precondition ids to remove from the Folder.
+    """
+    issueIds: [String]!
+  ): String
+
+  """
+  Mutation used to create a new Test.
+  ===
+  The mutation below will create a new Test.
+  <pre>
+  mutation {
+      <b>createTest</b>(
+          testType: { name: "Generic" },
+          unstructured: "Perform exploratory tests on calculator.",
+          jira: {
+              fields: { summary:"Exploratory Test", project: {key: "CALC"} }
+          }
+      ) {
+          test {
+              issueId
+              testType {
+                  name
+              }
+              unstructured
+              jira(fields: ["key"])
+          }
+          warnings
+      }
+  }
+  </pre>
+  === ===
+  The mutation below will create a new Test.
+  <pre>
+  mutation {
+      <b>createTest</b>(
+          testType: { name: "Manual" },
+          steps: [
+              {
+                  action: "Create first example step",
+                  result: "First step was created"
+              },
+              {
+                  action: "Create second example step with data",
+                  data: "Data for the step",
+                  result: "Second step was created with data"
+              }
+          ],
+          jira: {
+              fields: { summary:"Exploratory Test", project: {key: "CALC"} }
+          }
+      ) {
+          test {
+              issueId
+              testType {
+                  name
+              }
+              steps {
+                  action
+                  data
+                  result
+              }
+              jira(fields: ["key"])
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  createTest(
+    """
+    the Test Type of the Test.
+    """
+    testType: UpdateTestTypeInput
+
+    """
+    the Step definition of the test.
+    """
+    steps: [CreateStepInput]
+
+    """
+    the unstructured definition of the Test.
+    """
+    unstructured: String
+
+    """
+    the gherkin definition of the Test.
+    """
+    gherkin: String
+
+    """
+    the Precondition ids that be associated with the Test.
+    """
+    preconditionIssueIds: [String]
+
+    """
+    the Test repository folder for the Test.
+    """
+    folderPath: String
+
+    """
+    the Jira object that will be used to create the Test.
+    Check [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-post) Jira endpoint for more information related with this field.
+    """
+    jira: JSON!
+  ): CreateTestResult
+
+  """
+  Mutation used to update the Test Type of a Test.
+  ===
+  The mutation below will update the Test Type of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>updateTestType</b>(issueId: "12345", testType: {name: "Manual"} ) {
+          issueId
+          testType {
+              name
+              kind
+          }
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will update the Test Type of the version 3 of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>updateTestType</b>(issueId: "12345", versionId: 3, testType: {name: "Manual"} ) {
+          issueId
+          testType {
+              name
+              kind
+          }
+      }
+  }
+  </pre>
+  ===
+  """
+  updateTestType(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+
+    """
+    the Test Type to update on the Test.
+    """
+    testType: UpdateTestTypeInput!
+  ): Test
+
+  """
+  Mutation used to update the Unstructured definition of a Test.
+  ===
+  The mutation below will update the unstructured definition of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>updateUnstructuredTestDefinition</b>(issueId: "12345", unstructured: "Generic definition" ) {
+          issueId
+          unstructured
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will update the unstructured definition of the version 3 of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>updateUnstructuredTestDefinition</b>(issueId: "12345", versionId: 3, unstructured: "Generic definition" ) {
+          issueId
+          unstructured
+      }
+  }
+  </pre>
+  ===
+  """
+  updateUnstructuredTestDefinition(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+
+    """
+    the unstructured definition of the Test.
+    """
+    unstructured: String!
+  ): Test
+
+  """
+  Mutation used to update the Gherkin definition of a Test.
+  ===
+  The mutation below will update the gherkin definition of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>updateGherkinTestDefinition</b>(issueId: "12345", gherkin: "Gherkin definition" ) {
+          issueId
+          gherkin
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will update the gherkin definition of the version 3 of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>updateGherkinTestDefinition</b>(issueId: "12345", versionId: 3, gherkin: "Gherkin definition" ) {
+          issueId
+          gherkin
+      }
+  }
+  </pre>
+  ===
+  """
+  updateGherkinTestDefinition(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+
+    """
+    the gherkin definition of the Test.
+    """
+    gherkin: String!
+  ): Test
+
+  """
+  Mutation used to delete a Test.
+  ===
+  The mutation below will delete the Test with issue id "12345".
+  <pre>
+  mutation {
+      <b>deleteTest</b>(issueId: "12345")
+  }
+  </pre>
+  ===
+  """
+  deleteTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+  ): String
+
+  """
+  Mutation used to add a Step to a Test.
+  ===
+  The mutation below will add a new Step to the test with id "12345".
+  <pre>
+  mutation {
+      <b>addTestStep</b>(
+          issueId: "12345",
+          step: {
+              action: "Use Xray Cloud Rest Api to add a new Step to the Test",
+              result: "Step was added to the Test",
+              customFields: [{id:"5ddc0e585da9670010e608dc", value:"Tokyo"}]
+          }
+      ) {
+          id
+          action
+          data
+          result
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will add a new Step to the version 3 of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>addTestStep</b>(
+          issueId: "12345",
+          versionId: 3,
+          step: {
+              action: "Use Xray Cloud Rest Api to add a new Step to the Test",
+              result: "Step was added to the Test",
+              customFields: [{id:"5ddc0e585da9670010e608dc", value:"Tokyo"}]
+          }
+      ) {
+          id
+          action
+          data
+          result
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestStep(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+
+    """
+    the Step to add to the Test.
+    """
+    step: CreateStepInput!
+
+    """
+    the one-based position at which to insert the step. If omitted, the step is appended to the end.
+    """
+    position: Int
+  ): Step
+
+  """
+  Mutation used to update a Step of a Test.
+  ===
+  The mutation below will update the Step with id "836d30ec-f034-4a03-879e-9c44a1d6d1fe".
+  <pre>
+  mutation {
+      <b>updateTestStep</b>(
+          stepId: "836d30ec-f034-4a03-879e-9c44a1d6d1fe",
+          step: {
+              result: "Xray Cloud Rest Api works as expected",
+              customFields: [{id:"5ddc0e585da9670010e608dc", value:"Lisbon"}]
+          }
+      ) {
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  updateTestStep(
+    """
+    the id of the Step.
+    """
+    stepId: String!
+
+    """
+    the information to update on the Step.
+    """
+    step: UpdateStepInput!
+  ): UpdateTestStepResult
+
+  """
+  Mutation used to remove a Step from a Test.
+  ===
+  The mutation below removes the Step with id "836d30ec-f034-4a03-879e-9c44a1d6d1fe".
+  <pre>
+  mutation {
+      <b>removeTestStep</b>(
+          stepId: "836d30ec-f034-4a03-879e-9c44a1d6d1fe",
+      )
+  }
+  </pre>
+  ===
+  """
+  removeTestStep(
+    """
+    the id of the Step.
+    """
+    stepId: String!
+  ): String
+
+  """
+  Mutation used to remove all Steps from a Test.
+  ===
+  The mutation below removes all the Steps from test with id "12345".
+  <pre>
+  mutation {
+      <b>removeAllTestSteps</b>(
+          issueId: "12345",
+      )
+  }
+  </pre>
+  ===
+  ===
+  The mutation below removes all the Steps from the version 3 of the Test with id "12345".
+  <pre>
+  mutation {
+      <b>removeAllTestSteps</b>(
+          issueId: "12345",
+          versionId: 3
+      )
+  }
+  </pre>
+  ===
+  """
+  removeAllTestSteps(
+    """
+    the id of the Step.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+  ): String
+
+  """
+  Mutation used to associate Preconditions to the Test.
+  <b>Note</b>: The preconditions to be associated with the Test must be of the same Test Type of the Test.
+  ===
+  The mutation below will associate the precondition with issue id "54321" to the test "12345".
+  <pre>
+  mutation {
+      <b>addPreconditionsToTest</b>(
+          issueId: "12345",
+          preconditionIssueIds: ["54321"]
+      ) {
+          addedPreconditions
+          warning
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will associate the precondition with issue id "54321" to the version 3 of the Test "12345".
+  <pre>
+  mutation {
+      <b>addPreconditionsToTest</b>(
+          issueId: "12345",
+          versionId: 3,
+          preconditionIssueIds: ["54321"]
+      ) {
+          addedPreconditions
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addPreconditionsToTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+
+    """
+    the issue ids of the Preconditions.
+    """
+    preconditionIssueIds: [String]!
+  ): AddPreconditionsResult
+
+  """
+  Mutation used to remove Preconditions from the Test.
+  ===
+  The mutation below will remove the preconditions with issue id "54321" and "67890" from the test "12345".
+  <pre>
+  mutation {
+      <b>removePreconditionsFromTest</b>(issueId: "12345", preconditionIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will remove the preconditions with issue id "54321" and "67890" from the version 3 of the Test "12345".
+  <pre>
+  mutation {
+      <b>removePreconditionsFromTest</b>(issueId: "12345", versionId: 3, preconditionIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removePreconditionsFromTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+
+    """
+    the issue ids of the Preconditions.
+    """
+    preconditionIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used update the Test folder on the Test Repository.
+  ===
+  The mutation below will add the test to "Component/UI" folder.
+  <pre>
+  mutation {
+      <b>updateTestFolder</b>(
+          issueId: "12345",
+          folderPath: "/Component/UI"
+      )
+  }
+  </pre>
+  The mutation below will move the Test to the root.
+  <pre>
+  mutation {
+      <b>updateTestFolder</b>(
+          issueId: "12345",
+          folderPath: "/"
+      )
+  }
+  </pre>
+  ===
+  """
+  updateTestFolder(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the Test repository folder for the Test.
+    """
+    folderPath: String!
+  ): String
+
+  """
+  Mutation used update the precondition folder on the Test Repository.
+  ===
+  The mutation below will add the precondition to "Component/UI" folder.
+  <pre>
+  mutation {
+      <b>updatePreconditionFolder</b>(
+          issueId: "12345",
+          folderPath: "/Component/UI"
+      )
+  }
+  </pre>
+  The mutation below will move the Precondition to the root.
+  <pre>
+  mutation {
+      <b>updatePreconditionFolder</b>(
+          issueId: "12345",
+          folderPath: "/"
+      )
+  }
+  </pre>
+  ===
+  """
+  updatePreconditionFolder(
+    """
+    the issue id of the Precondition.
+    """
+    issueId: String!
+
+    """
+    the Test repository folder for the Precondition.
+    """
+    folderPath: String!
+  ): String
+
+  """
+  Mutation used to associate Test Sets to the Test.
+  ===
+  The mutation below will associate the test set with issue id "54321" to the test "12345".
+  <pre>
+  mutation {
+      <b>addTestSetsToTest</b>(
+          issueId: "12345",
+          testSetIssueIds: ["54321"]
+      ) {
+          addedTestSets
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestSetsToTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Test Sets.
+    """
+    testSetIssueIds: [String]!
+  ): AddTestSetsResult
+
+  """
+  Mutation used to remove Test Sets from the Test.
+  ===
+  The mutation below will remove the Test Sets with issue id "54321" and "67890" from the test "12345".
+  <pre>
+  mutation {
+      <b>removeTestSetsFromTest</b>(issueId: "12345", testSetIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removeTestSetsFromTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Test Sets.
+    """
+    testSetIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to associate Test Plans to the Test.
+  ===
+  The mutation below will associate the Test Plan with issue id "54321" to the test "12345".
+  <pre>
+  mutation {
+      <b>addTestPlansToTest</b>(
+          issueId: "12345",
+          testPlanIssueIds: ["54321"]
+      ) {
+          addedTestPlans
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestPlansToTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Test Plans.
+    """
+    testPlanIssueIds: [String]!
+  ): AddTestPlansResult
+
+  """
+  Mutation used to remove Test Plans from the Test.
+  ===
+  The mutation below will remove the Test Plans with issue id "54321" and "67890" from the Test "12345".
+  <pre>
+  mutation {
+      <b>removeTestPlansFromTest</b>(issueId: "12345", testPlanIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removeTestPlansFromTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Test Plans.
+    """
+    testPlanIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to associate Test Executions to the Test.
+  ===
+  The mutation below will associate the Test Execution with issue id "54321" to the Test "12345".
+  <pre>
+  mutation {
+      <b>addTestExecutionsToTest</b>(
+          issueId: "12345",
+          testExecIssueIds: ["54321"]
+      ) {
+          addedTestExecutions
+          warning
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will associate the Test Execution with issue id "54321" to version 3 of the Test "12345".
+  <pre>
+  mutation {
+      <b>addTestExecutionsToTest</b>(
+          issueId: "12345",
+          versionId: 3,
+          testExecIssueIds: ["54321"]
+      ) {
+          addedTestExecutions
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestExecutionsToTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the id of a Test version. If not given, will update the default Test version.
+    """
+    versionId: Int
+
+    """
+    the issue ids of the Test Executions.
+    """
+    testExecIssueIds: [String]!
+  ): AddTestExecutionsResult
+
+  """
+  Mutation used to remove Test Executions from the Test.
+  ===
+  The mutation below will remove the Test Executions with issue id "54321" and "67890" from the Test "12345".
+  <pre>
+  mutation {
+      <b>removeTestExecutionsFromTest</b>(issueId: "12345", testExecIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removeTestExecutionsFromTest(
+    """
+    the issue id of the Test.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Test Executions.
+    """
+    testExecIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to create a new Precondition.
+  ===
+  The mutation below will create a new Precondition.
+  <pre>
+  mutation {
+      <b>createPrecondition</b>(
+          preconditionType: { name: "Generic" }
+          definition: "Turn on calculator."
+          jira: {
+              fields: { summary:"Turn on calculator", project: {key: "CALC"} }
+          }
+      ) {
+          precondition {
+              issueId
+              preconditionType {
+                  name
+              }
+              definition
+              jira(fields: ["key"])
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  createPrecondition(
+    """
+    the Precondition Type of the Precondition issue.
+    """
+    preconditionType: UpdatePreconditionTypeInput
+
+    """
+    the definition of the Precondition issue.
+    """
+    definition: String
+
+    """
+    the Test issue ids to be associated with the Precondition issue. Will associate the default Test versions. Cannot be used with <b>tests</b>.
+    """
+    testIssueIds: [String]
+
+    """
+    the Test versions to be associated with the Precondition. Cannot be used with <b>testIssueIds</b>.
+    """
+    tests: [TestWithVersionInput]
+
+    """
+    the Test repository folder for the Precondition.
+    """
+    folderPath: String
+
+    """
+    the jira object that will be used to create the Precondition.
+    Check [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-post) Jira endpoint for more information related with this field.
+    """
+    jira: JSON!
+  ): CreatePreconditionResult
+
+  """
+  Mutation used to update a Precondition
+  ===
+  The mutation below will update the Precondition with id "49137"
+  <pre>
+  mutation {
+      <b>updatePrecondition</b>(
+          issueId: "49137",
+          data: { preconditionType: {name: "Manual" }, definition: "Turn on calculator" }
+      ) {
+          issueId
+          preconditionType {
+              kind
+              name
+          }
+          definition
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will update the Precondition with id "12345" and move it to the specified folder
+  <pre>
+  mutation {
+      <b>updatePrecondition</b>(
+          issueId: "12345",
+          data: { folderPath: "/generic" }
+      ) {
+          issueId
+          preconditionType {
+              kind
+              name
+          }
+          definition
+      }
+  }
+  </pre>
+  ===
+  """
+  updatePrecondition(
+    """
+    the issue id of the Precondition.
+    """
+    issueId: String!
+
+    """
+    the object containing the information to update the Precondition.
+    """
+    data: UpdatePreconditionInput
+  ): Precondition
+
+  """
+  Mutation used to delete a Precondition
+  ===
+  The mutation below will delete the Precondition with issue id "12345"
+  <pre>
+  mutation {
+      <b>deletePrecondition</b>(issueId: "12345")
+  }
+  </pre>
+  ===
+  """
+  deletePrecondition(
+    """
+    the issue id of the Precondition.
+    """
+    issueId: String!
+  ): String
+
+  """
+  Mutation used to associate Tests to the Precondition. One of <b>testIssueIds</b> or <b>tests</b> is required.
+  <b>Note</b>: The Tests to be associated with the Precondition must be of the same Test Type of the Precondition.
+  ===
+  The mutation below will associate the Test with issue id "54321" to the Precondition "12345"
+  <pre>
+  mutation {
+      <b>addTestsToPrecondition</b>(
+          issueId: "12345",
+          testIssueIds: ["54321"]
+      ) {
+          addedTests
+          warning
+      }
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will associate the version 2 of Test "54321" and the version 3 of Test "67890" to the Precondition "12345"
+  <pre>
+  mutation {
+      <b>addTestsToPrecondition</b>(
+          issueId: "12345",
+          tests: [{ issueId: "54321", versionId: 2 }, { issueId: "67890", versionId: 3 }]
+      ) {
+          addedTests
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestsToPrecondition(
+    """
+    the issue id of the Precondition.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Tests. Will associate the default Test versions. Cannot be used with <b>tests</b>.
+    """
+    testIssueIds: [String]
+
+    """
+    the ids of the Test versions.  Cannot be used with <b>testIssueIds</b>.
+    """
+    tests: [TestWithVersionInput]
+  ): AddTestsResult
+
+  """
+  Mutation used to remove Tests from the Precondition. One of <b>testIssueIds</b> or <b>tests</b> is required.
+  ===
+  The mutation below will remove the Tests with issue id "54321" and "67890" from the Precondition "12345".
+  <pre>
+  mutation {
+      <b>removeTestsFromPrecondition</b>(issueId: "12345", testIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  ===
+  The mutation below will remove the version 2 of Test "54321" and the version 3 of Test "67890" from the Precondition "12345".
+  <pre>
+  mutation {
+      <b>removeTestsFromPrecondition</b>(
+          issueId: "12345",
+          tests: [{ issueId: "54321", versionId: 2 }, { issueId: "67890", versionId: 3 }]
+      )
+  }
+  </pre>
+  ===
+  """
+  removeTestsFromPrecondition(
+    """
+    the issue id of the Precondition.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Tests. Will remove the default Test versions. Cannot be used with <b>tests</b>.
+    """
+    testIssueIds: [String]
+
+    """
+    the ids of the Test versions. Cannot be used with <b>testIssueIds</b>.
+    """
+    tests: [TestWithVersionInput]
+  ): String
+
+  """
+  Mutation used to create a new Test Set.
+  ===
+  The mutation below will create a new Test Set.
+  <pre>
+  mutation {
+      <b>createTestSet</b>(
+          testIssueIds: ["54321"]
+          jira: {
+              fields: { summary: "Test Set for Generic Tests", project: {key: "CALC"} }
+          }
+      ) {
+          testSet {
+              issueId
+              jira(fields: ["key"])
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  createTestSet(
+    """
+    the Test ids that will be associated with the Test Set.
+    """
+    testIssueIds: [String]
+
+    """
+    the Jira object that will be used to create the Test Set.
+    Check [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-post) Jira endpoint for more information related with this field.
+    """
+    jira: JSON!
+  ): CreateTestSetResult
+
+  """
+  Mutation used to delete a Test Set
+  ===
+  The mutation below will delete the Test Set with issue id "12345".
+  <pre>
+  mutation {
+      <b>deleteTestSet</b>(issueId: "12345")
+  }
+  </pre>
+  ===
+  """
+  deleteTestSet(
+    """
+    The issue id of the Test Set.
+    """
+    issueId: String!
+  ): String
+
+  """
+  Mutation used to associate Tests to the Test Set.
+  ===
+  The mutation below will associate the test with issue id "54321" to the Test Set "12345".
+  <pre>
+  mutation {
+      <b>addTestsToTestSet</b>(
+          issueId: "12345",
+          testIssueIds: ["54321"]
+      ) {
+          addedTests
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestsToTestSet(
+    """
+    the issue id of the Test Set.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Tests.
+    """
+    testIssueIds: [String]!
+  ): AddTestsResult
+
+  """
+  Mutation used to remove Tests from the Test Set.
+  ===
+  The mutation below will remove the Tests with issue id "54321" and "67890" from the test set "12345".
+  <pre>
+  mutation {
+      <b>removeTestsFromTestSet</b>(issueId: "12345", testIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removeTestsFromTestSet(
+    """
+    the issue id of the Test Set.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Tests.
+    """
+    testIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to create a new Test Plan.
+  ===
+  The mutation below will create a new Test Plan.
+  <pre>
+  mutation {
+      <b>createTestPlan</b>(
+          testIssueIds: ["54321"]
+          jira: {
+              fields: { summary: "Test Plan for v1.0", project: {key: "CALC"} }
+          }
+      ) {
+          testPlan {
+              issueId
+              jira(fields: ["key"])
+          }
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  createTestPlan(
+    """
+    the saved filter id or name that will be used to configure the Test Plan. Cannot be used with <b>testIssueIds</b>.
+    """
+    savedFilter: String
+
+    """
+    the test issue ids that will be associated with the Test Plan. Cannot be used with <b>savedFilter</b>.
+    """
+    testIssueIds: [String]
+
+    """
+    the Jira object that will be used to create the Test Plan.
+    Check [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-post) Jira endpoint for more information related with this field.
+    """
+    jira: JSON!
+  ): CreateTestPlanResult
+
+  """
+  Mutation used to delete a Test Plan.
+  ===
+  The mutation below will delete the Test Plan with id "12345".
+  <pre>
+  mutation {
+      <b>deleteTestPlan</b>(issueId: "12345")
+  }
+  </pre>
+  ===
+  """
+  deleteTestPlan(
+    """
+    issue id of the Test Plan.
+    """
+    issueId: String!
+  ): String
+
+  """
+  Mutation used to associate Tests to the Test Plan.
+  ===
+  The mutation below will associate the test with issue id "54321" to the Test Plan "12345".
+  <pre>
+  mutation {
+      <b>addTestsToTestPlan</b>(
+          issueId: "12345",
+          testIssueIds: ["54321"]
+      ) {
+          addedTests
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestsToTestPlan(
+    """
+    the issue id of the Test Plan.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Tests.
+    """
+    testIssueIds: [String]!
+  ): AddTestsResult
+
+  """
+  Mutation used to remove Tests from the Test Plan.
+  ===
+  The mutation below will remove the Tests with id "54321" and "67890" from the Test Plan "12345".
+  <pre>
+  mutation {
+      <b>removeTestsFromTestPlan</b>(issueId: "12345", testIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removeTestsFromTestPlan(
+    """
+    the issue id of the Test Plan.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Tests.
+    """
+    testIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to associate Test Executions to the Test Plan.
+  ===
+  The mutation below will associate the Test Execution with issue id "54321" to the test Plan "12345".
+  <pre>
+  mutation {
+      <b>addTestExecutionsToTestPlan</b>(
+          issueId: "12345",
+          testExecIssueIds: ["54321"]
+      ) {
+          addedTestExecutions
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestExecutionsToTestPlan(
+    """
+    the issue id of the Test Plan.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Test Executions.
+    """
+    testExecIssueIds: [String]!
+  ): AddTestExecutionsResult
+
+  """
+  Mutation used to remove Test Executions from the Test Plan.
+  ===
+  The mutation below will remove the Test executions with issue id "54321" and "67890" from the Test Plan "12345".
+  <pre>
+  mutation {
+      <b>removeTestExecutionsFromTestPlan</b>(issueId: "12345", testExecIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removeTestExecutionsFromTestPlan(
+    """
+    the issue id of the Test Plan.
+    """
+    issueId: String!
+
+    """
+    the issue ids of the Test Executions.
+    """
+    testExecIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to create a new Test Execution.
+  ===
+  The mutation below will create a new Test Execution.
+  <pre>
+  mutation {
+      <b>createTestExecution</b>(
+          testIssueIds: ["54321"]
+          testEnvironments: ["android"]
+          jira: {
+              fields: { summary: "Test Execution for CALC-123", project: {key: "CALC"} }
+          }
+      ) {
+          testExecution {
+              issueId
+              jira(fields: ["key"])
+          }
+          warnings
+          createdTestEnvironments
+      }
+  }
+  </pre>
+  ===
+  """
+  createTestExecution(
+    """
+    the test issue ids that will be associated with the Test Execution. Cannot be used with <b>tests</b>.
+    """
+    testIssueIds: [String]
+
+    """
+    the Test versions to be associated with the Test Execution. Cannot be used with <b>testIssueIds</b>.
+    """
+    tests: [TestWithVersionInput]
+
+    """
+    the test environments to be added to the Test Execution.
+    """
+    testEnvironments: [String]
+
+    """
+    the Jira object that will be used to create the Test Execution.
+    Check [this](https://developer.atlassian.com/cloud/jira/platform/rest/v3/#api-api-3-issue-post) Jira endpoint for more information related with this field.
+    """
+    jira: JSON!
+  ): CreateTestExecutionResult
+
+  """
+  Mutation used to delete a Test Execution.
+  ===
+  The mutation below will delete the Test Execution with id "12345".
+  <pre>
+  mutation {
+      <b>deleteTestExecution</b>(issueId: "12345")
+  }
+  </pre>
+  ===
+  """
+  deleteTestExecution(
+    """
+    the issue id of the Test Execution.
+    """
+    issueId: String!
+  ): String
+
+  """
+  Mutation used to associate Tests to the Test Execution. One of <b>testIssueIds</b> or <b>tests</b> is required.
+  ===
+  The mutation below will associate the test with issue id "54321" to the Test execution "12345".
+  <pre>
+  mutation {
+      <b>addTestsToTestExecution</b>(
+          issueId: "12345",
+          testIssueIds: ["54321"]
+      ) {
+          addedTests
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestsToTestExecution(
+    """
+    the issue id of the Test Execution.
+    """
+    issueId: String!
+
+    """
+    the ids of the Tests. Will associate the default Test versions. Cannot be used with <b>tests</b>.
+    """
+    testIssueIds: [String]
+
+    """
+    the ids of the Test versions. Cannot be used with <b>testIssueIds</b>.
+    """
+    tests: [TestWithVersionInput]
+  ): AddTestsResult
+
+  """
+  Mutation used to remove Tests from the Test Execution.
+  ===
+  The mutation below will remove the Tests with issue id "54321" and "67890" from the Test Execution "12345".
+  <pre>
+  mutation {
+      <b>removeTestsFromTestExecution</b>(issueId: "12345", testIssueIds: ["54321", "67890"])
+  }
+  </pre>
+  ===
+  """
+  removeTestsFromTestExecution(
+    """
+    issue id of the Test Execution.
+    """
+    issueId: String!
+
+    """
+    the ids of the Tests.
+    """
+    testIssueIds: [String]!
+  ): String
+
+  """
+  Mutation used to add Test Environments to the Test Execution.
+  ===
+  The mutation below will add the test Environments "android" and "ios" to the Test execution "12345".
+  <pre>
+  mutation {
+      <b>addTestEnvironmentsToTestExecution</b>(
+          issueId: "12345",
+          testEnvironments: ["android", "ios"]
+      ) {
+          associatedTestEnvironments
+          createdTestEnvironments
+          warning
+      }
+  }
+  </pre>
+  ===
+  """
+  addTestEnvironmentsToTestExecution(
+    """
+    the issue id of the Test Execution.
+    """
+    issueId: String!
+
+    """
+    the test environments to add.
+    """
+    testEnvironments: [String]!
+  ): AddTestEnvironmentsResult
+
+  """
+  Mutation used to remove Test Environments from the Test Execution.
+  ===
+  The mutation below will remoive the Test Environments "android" and "ios" from the Test execution "12345".
+  <pre>
+  mutation {
+      <b>removeTestEnvironmentsFromTestExecution</b>(
+          issueId: "12345",
+          testEnvironments: ["android", "ios"]
+      )
+  }
+  </pre>
+  ===
+  """
+  removeTestEnvironmentsFromTestExecution(
+    """
+    the issue id of the Test Execution.
+    """
+    issueId: String!
+
+    """
+    the test environments to remove
+    """
+    testEnvironments: [String]!
+  ): String
+
+  """
+  Mutation used to reset the Test Run. This will load the new test definition and delete the current execution data.
+  ===
+  The mutation below resets the Test Run.
+  <pre>
+  mutation {
+      <b>resetTestRun</b>( id: "5acc7ab0a3fe1b6fcdc3c737")
+  }
+  </pre>
+  ===
+  """
+  resetTestRun(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+  ): String
+
+  """
+  Mutation used to update the status of a Test Run.
+  ===
+  The mutation below updates the status of a Test Run.
+  <pre>
+  mutation {
+      <b>updateTestRunStatus</b>( id: "5acc7ab0a3fe1b6fcdc3c737", status: "PASSED")
+  }
+  </pre>
+  ===
+  """
+  updateTestRunStatus(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+
+    """
+    the id or name of the status of the Test Run.
+    """
+    status: String!
+  ): String
+
+  """
+  Mutation used to update the comment of a Test Run.
+  ===
+  The mutation below updates the comment of a Test Run.
+  <pre>
+  mutation {
+      <b>updateTestRunComment</b>( id: "5acc7ab0a3fe1b6fcdc3c737", comment: "Everything is OK.")
+  }
+  </pre>
+  ===
+  """
+  updateTestRunComment(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+
+    """
+    the comment of the Test Run.
+    """
+    comment: String!
+  ): String
+
+  """
+  Mutation used to update a Test Run.
+  ===
+  The mutation below updates a Test Run.
+  <pre>
+  mutation {
+      <b>updateTestRun</b>( id: "5acc7ab0a3fe1b6fcdc3c737", comment: "Everything is OK.", startedOn: "2020-03-09T10:35:09Z", finishedOn: "2020-04-09T10:35:09Z", assigneeId: "e5983db2-90f7-4135-a96f-46907e72290e", executedById: "e5983db2-90f7-4135-a96f-46907e72290e") {
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  updateTestRun(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+
+    """
+    the comment of the Test Run.
+    """
+    comment: String
+
+    """
+    the startedOn of the Test Run.
+    """
+    startedOn: String
+
+    """
+    the finishedOn of the Test Run.
+    """
+    finishedOn: String
+
+    """
+    the assignee of the Test Run.
+    """
+    assigneeId: String
+
+    """
+    the executedBy of the Test Run.
+    """
+    executedById: String
+
+    """
+    the customFields of the Test Run.
+    """
+    customFields: [CustomFieldInput]
+  ): UpdateTestRunResult
+
+  """
+  Mutation used to add defects to a Test Run.
+  ===
+  The mutation below adds 2 defects to the Test Run.
+  <pre>
+  mutation {
+      <b>addDefectsToTestRun</b>( id: "5acc7ab0a3fe1b6fcdc3c737", issues: ["XRAY-1234", "12345"]) {
+          addedDefects
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  addDefectsToTestRun(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+
+    """
+    the ids or keys of the defects to add to the Test Run.
+    """
+    issues: [String]!
+  ): AddDefectsResult
+
+  """
+  Mutation used to remove defects from a Test Run.
+  ===
+  The mutation below removes 2 defects from the Test Run.
+  <pre>
+  mutation {
+      <b>removeDefectsFromTestRun</b>( id: "5acc7ab0a3fe1b6fcdc3c737", issues: ["XRAY-1234", "12345"])
+  }
+  </pre>
+  ===
+  """
+  removeDefectsFromTestRun(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+
+    """
+    the ids or keys of the defects to remove from the Test Run.
+    """
+    issues: [String]!
+  ): String
+
+  """
+  Mutation used to add evidence to a Test Run.
+  ===
+  The mutation below adds an evidence to the Test Run.
+  <pre>
+  mutation {
+      <b>addEvidenceToTestRun</b>(
+          id: "5acc7ab0a3fe1b6fcdc3c737",
+          evidence: [
+              {
+                  filename: "evidence.txt"
+                  mimeType: "text/plain"
+                  data: "SGVsbG8gV29ybGQ="
+              }
+          ]
+      ) {
+          addedEvidence
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  addEvidenceToTestRun(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+
+    """
+    the evidence to add to the Test Run.
+    """
+    evidence: [AttachmentDataInput]!
+  ): AddEvidenceResult
+
+  """
+  Mutation used to remove evidence from a Test Run.
+  ===
+  The mutation below removes an evidence from the Test Run.
+  <pre>
+  mutation {
+      <b>removeEvidenceFromTestRun</b>(
+          id: "5acc7ab0a3fe1b6fcdc3c737",
+          evidenceFilenames: ["evidence.txt"]
+      ) {
+          removedEvidence
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  removeEvidenceFromTestRun(
+    """
+    the id of the Test Run.
+    """
+    id: String!
+
+    """
+    the ids of the evidence to remove from the Test Run.
+    """
+    evidenceIds: [String]
+
+    """
+    the filenames of the evidence to remove from the Test Run.
+    """
+    evidenceFilenames: [String]
+  ): RemoveEvidenceResult
+
+  """
+  Mutation used to update the Test Run Step.
+  ===
+  The mutation below will change the status, update the comment and add a defect to the Test Run Step.
+  <pre>
+  mutation {
+      <b>updateTestRunStep</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          stepId: "316eb258-10bb-40c0-ae40-ab76004cc505",
+          updateData: {
+              comment: "Step failed"
+              status: "FAILED"
+              defects: {
+                  add: ["12345"]
+              }
+          }
+      ) {
+          addedDefects
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  updateTestRunStep(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    the id of the Test Run Step.
+    """
+    stepId: String!
+
+    """
+    the update information.
+    """
+    updateData: UpdateTestRunStepInput!
+
+    """
+    the rank of the iteration.
+    """
+    iterationRank: String
+  ): UpdateTestRunStepResult
+
+  """
+  Mutation used to add evidence to a Test Run Step.
+  ===
+  The mutation below adds an evidence to the Test Run Step.
+  <pre>
+  mutation {
+      <b>addEvidenceToTestRunStep</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          stepId: "316eb258-10bb-40c0-ae40-ab76004cc505",
+          evidence: [
+              {
+                  filename: "evidence.txt"
+                  mimeType: "text/plain"
+                  data: "SGVsbG8gV29ybGQ="
+              }
+          ]
+      ) {
+          addedEvidence
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  addEvidenceToTestRunStep(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    the id of the Test Run Step.
+    """
+    stepId: String!
+
+    """
+    the evidence to add to the Test Run Step.
+    """
+    evidence: [AttachmentDataInput]
+
+    """
+    the rank of the iteration.
+    """
+    iterationRank: String
+  ): AddEvidenceResult
+
+  """
+  Mutation used to remove evidence from a Test Run Step.
+  ===
+  The mutation below removes an evidence from the Test Run Step.
+  <pre>
+  mutation {
+      <b>removeEvidenceFromTestRunStep</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          stepId: "316eb258-10bb-40c0-ae40-ab76004cc505",
+          evidenceFilenames: ["evidence.txt"]
+      ) {
+          removedEvidence
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  removeEvidenceFromTestRunStep(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    the id of the Test Run Step.
+    """
+    stepId: String!
+
+    """
+    the rank of the iteration.
+    """
+    iterationRank: String
+
+    """
+    the id of the evidence.
+    """
+    evidenceIds: [String]
+
+    """
+    the filename of the evidence.
+    """
+    evidenceFilenames: [String]
+  ): RemoveEvidenceResult
+
+  """
+  Mutation used to add defects to a Test Run Step.
+  ===
+  The mutation below adds 2 defects to the Test Run Step.
+  <pre>
+  mutation {
+      <b>addDefectsToTestRunStep</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          stepId: "316eb258-10bb-40c0-ae40-ab76004cc505",
+          issues: ["XRAY-1234", "12345"]
+      ) {
+          addedDefects
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  addDefectsToTestRunStep(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    the id of the Test Run Step.
+    """
+    stepId: String!
+
+    """
+    the ids or keys of the defects.
+    """
+    issues: [String]
+
+    """
+    the rank of the iteration.
+    """
+    iterationRank: String
+  ): AddDefectsResult
+
+  """
+  Mutation used to remove defects from a Test Run.
+  ===
+  The mutation below removes 2 defects from the Test Run.
+  <pre>
+  mutation {
+      <b>removeDefectsFromTestRunStep</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          stepId: "316eb258-10bb-40c0-ae40-ab76004cc505",
+          issues: ["XRAY-1234", "12345"]
+      ) {
+          removedDefects
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  removeDefectsFromTestRunStep(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    the id of the Test Run Step.
+    """
+    stepId: String!
+
+    """
+    the ids or keys of the defects.
+    """
+    issues: [String]!
+
+    """
+    the rank of the iteration.
+    """
+    iterationRank: String
+  ): RemoveDefectsResult
+
+  """
+  Mutation used to update the comment of a Test Run Step.
+  ===
+  The mutation below updates the comment of a Test Run Step.
+  <pre>
+  mutation {
+      <b>updateTestRunStepComment</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          stepId: "316eb258-10bb-40c0-ae40-ab76004cc505",
+          comment: "This step is OK."
+      )
+  }
+  </pre>
+  ===
+  """
+  updateTestRunStepComment(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    the id of the Test Run Step.
+    """
+    stepId: String!
+
+    """
+    the comment of the Test Run Step.
+    """
+    comment: String!
+
+    """
+    the rank of the iteration.
+    """
+    iterationRank: String
+  ): String
+
+  """
+  Mutation used to update the status of a Test Run Step.
+  ===
+  The mutation below updates the status of a Test Run Step.
+  <pre>
+  mutation {
+      <b>updateTestRunStepStatus</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          stepId: "316eb258-10bb-40c0-ae40-ab76004cc505",
+          status: "PASSED"
+      ) {
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  updateTestRunStepStatus(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    the id of the Test Run Step.
+    """
+    stepId: String!
+
+    """
+    the id or name of the status of the Test Run.
+    """
+    status: String!
+
+    """
+    the rank of the iteration.
+    """
+    iterationRank: String
+  ): UpdateTestRunStepStatusResult
+
+  """
+  Mutation used to update the status of a Test Run Example.
+  ===
+  The mutation below updates the status of a Test Run example.
+  <pre>
+  mutation {
+      <b>updateTestRunExampleStatus</b>(
+          exampleId: "5bbd8ab0a3fe1b6fcdc3c737",
+          status: "PASSED"
+      ) {
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  updateTestRunExampleStatus(
+    """
+    the id of the Test Run Example.
+    """
+    exampleId: String!
+
+    """
+    the id or name of the status of the Test Run.
+    """
+    status: String!
+  ): UpdateTestRunExampleStatusResult
+
+  """
+  Mutation used to update the status of a Test Run iteration.
+  ===
+  The mutation below updates the status of a Test Run iteration.
+  <pre>
+  mutation {
+      <b>updateIterationStatus</b>(
+          testRunId: "5e8489c05f200f3cd45bbaf0",
+          iterationRank: "0",
+          status: "PASSED"
+      ) {
+          warnings
+      }
+  }
+  </pre>
+  ===
+  """
+  updateIterationStatus(
+    """
+    The id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    The rank of the iteration.
+    """
+    iterationRank: String!
+
+    """
+    the id or name of the status of the iteration.
+    """
+    status: String!
+  ): UpdateIterationStatusResult
+
+  """
+  Mutation used to set the timer in Test Run. This will start, pause or stop the timer in Test Run.
+  ===
+  The mutation below start the timer in Test Run.
+  <pre>
+  mutation {
+      <b>setTestRunTimer</b>( 
+          testRunId: "5acc7ab0a3fe1b6fcdc3c737"
+          running: true
+      )
+  }
+  </pre>
+
+  The mutation below stop the timer in Test Run.
+  <pre>
+  mutation {
+      <b>setTestRunTimer</b>( 
+          testRunId: "5acc7ab0a3fe1b6fcdc3c737"
+          reset: true
+      )
+  }
+  </pre>
+  ===
+  """
+  setTestRunTimer(
+    """
+    the id of the Test Run.
+    """
+    testRunId: String!
+
+    """
+    to start (true) or pause (false) the timer
+    """
+    running: Boolean
+
+    """
+    to stop the timer
+    """
+    reset: Boolean
+  ): String
+}
+
+"""
+"""
+type ActionFolderResult {
+  """
+  Folder updated during the operation.
+  """
+  folder: SimpleFolderResults
+
+  """
+  Warning generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Test Type input
+"""
+input UpdateTestTypeInput {
+  """
+  Id of the Test Type.
+  """
+  id: String
+
+  """
+  Name of the Test Type.
+  """
+  name: String
+}
+
+"""
+Create Step input
+"""
+input CreateStepInput {
+  """
+  Action of the Step.
+  """
+  action: String
+
+  """
+  Data of the Step.
+  """
+  data: String
+
+  """
+  Result of the Step.
+  """
+  result: String
+
+  """
+  Attachments of the Step.
+  """
+  attachments: [AttachmentInput]
+
+  """
+  Custom Fields of the Step
+  """
+  customFields: [CustomStepFieldInput]
+
+  """
+  The issue id of the test called by the step.
+  """
+  callTestIssueId: String
+}
+
+"""
+Attachment input
+"""
+input AttachmentInput {
+  """
+  Filename of the attachment.
+  """
+  filename: String
+
+  """
+  Content Type of the attachment.
+  """
+  mimeType: String
+
+  """
+  Data of the attachment. This data should be in base64.
+  """
+  data: String
+}
+
+"""
+Step Custom Field input
+"""
+input CustomStepFieldInput {
+  """
+  Id of the Custom Field.
+  """
+  id: String
+
+  """
+  value of the Custom Field.
+  """
+  value: JSON
+}
+
+"""
+Create Test Result type
+"""
+type CreateTestResult {
+  """
+  Test that was created.
+  """
+  test: Test
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Update Step input
+"""
+input UpdateStepInput {
+  """
+  Action of the Step.
+  """
+  action: String
+
+  """
+  Data of the Step.
+  """
+  data: String
+
+  """
+  Result of the Step.
+  """
+  result: String
+
+  """
+  Attachments of the Step.
+  """
+  attachments: AttachmentOperationsInput
+
+  """
+  Custom Fields of the Step
+  """
+  customFields: [CustomStepFieldInput]
+}
+
+"""
+Attachment Operations Input
+"""
+input AttachmentOperationsInput {
+  """
+  Attachments to add to the Step.
+  """
+  add: [AttachmentInput]
+
+  """
+  Ids of the attachments to remove from the Step.
+  """
+  removeIds: [String]
+
+  """
+  Filenames of the attachments to remove from the Step.
+  """
+  removeFilenames: [String]
+}
+
+"""
+Update Test Step Results type
+"""
+type UpdateTestStepResult {
+  """
+  List of added attachments.
+  """
+  addedAttachments: [String]
+
+  """
+  List of removed attachments.
+  """
+  removedAttachments: [String]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Add Preconditions Result type
+"""
+type AddPreconditionsResult {
+  """
+  Issue ids of the added Preconditions.
+  """
+  addedPreconditions: [String]
+
+  """
+  Warning generated during the operation.
+  """
+  warning: String
+}
+
+"""
+Add Test Sets Result type
+"""
+type AddTestSetsResult {
+  """
+  Issue ids of the added Test Set.
+  """
+  addedTestSets: [String]
+
+  """
+  Warning generated during the operation.
+  """
+  warning: String
+}
+
+"""
+Add Test Plans Result type
+"""
+type AddTestPlansResult {
+  """
+  Issue ids of the added Test Plans.
+  """
+  addedTestPlans: [String]
+
+  """
+  Warning generated during the operation.
+  """
+  warning: String
+}
+
+"""
+Add Test Executions Result type
+"""
+type AddTestExecutionsResult {
+  """
+  Issue ids of the added Test Executions.
+  """
+  addedTestExecutions: [String]
+
+  """
+  Warning generated during the operation.
+  """
+  warning: String
+}
+
+"""
+Precondition Type input
+"""
+input UpdatePreconditionTypeInput {
+  """
+  Id of the Precondition Type.
+  """
+  id: String
+
+  """
+  Name of the Precondition Type.
+  """
+  name: String
+}
+
+"""
+Create Precondition Response type
+"""
+type CreatePreconditionResult {
+  """
+  Precondition that was created.
+  """
+  precondition: Precondition
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Update Precondition input
+"""
+input UpdatePreconditionInput {
+  """
+  Precondition type of the Precondition Issue.
+  """
+  preconditionType: UpdatePreconditionTypeInput
+
+  """
+  Definition of the Precondition Issue.
+  """
+  definition: String
+
+  """
+  the repository path to which the Precondition should be moved to
+  """
+  folderPath: String
+}
+
+"""
+Add Tests Result type
+"""
+type AddTestsResult {
+  """
+  Issue Ids of the added Tests.
+  """
+  addedTests: [String]
+
+  """
+  Warning generated during the operation.
+  """
+  warning: String
+}
+
+"""
+Create Test Set Result type
+"""
+type CreateTestSetResult {
+  """
+  Test Set that was created.
+  """
+  testSet: TestSet
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Create Test Plan Result type
+"""
+type CreateTestPlanResult {
+  """
+  Test Plan that was created.
+  """
+  testPlan: TestPlan
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Create Test Execution Result type
+"""
+type CreateTestExecutionResult {
+  """
+  Test Execution that was created.
+  """
+  testExecution: TestExecution
+
+  """
+  Test Environments that were created.
+  """
+  createdTestEnvironments: [String]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Add Test Environments Result type
+"""
+type AddTestEnvironmentsResult {
+  """
+  Test Environments that were associated.
+  """
+  associatedTestEnvironments: [String]
+
+  """
+  Test Environments that were created.
+  """
+  createdTestEnvironments: [String]
+
+  """
+  Warning generated during the operation.
+  """
+  warning: String
+}
+
+"""
+Custom Field Input
+"""
+input CustomFieldInput {
+  """
+  Id of the custom field.
+  """
+  id: String
+
+  """
+  Value of the custom field.
+  """
+  value: JSON
+}
+
+"""
+Update Test Run Result Type
+"""
+type UpdateTestRunResult {
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Added Defects Result Type
+"""
+type AddDefectsResult {
+  """
+  Ids of the added Defects.
+  """
+  addedDefects: [String]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Attachment Data Input
+"""
+input AttachmentDataInput {
+  """
+   A valid <b>AttachmentDataInput</b> must have the properties <b>filename</b>, <b>mimeType</b> and <b>data</b> defined.
+  In alternative, the <b>attachmentId</b> property can be used alone.
+  If both <b>attachmentId</b> and other properties are defined, <b>attachmentId</b> takes precedence and will be used as if it was defined alone.
+
+  Filename of the attachment.
+  """
+  filename: String
+
+  """
+  Content Type of the attachment.
+  """
+  mimeType: String
+
+  """
+  Data of the attachment. Base64 format.
+  """
+  data: String
+
+  """
+  Id of an attachment.
+  """
+  attachmentId: String
+}
+
+"""
+Add Evidence Result Type
+"""
+type AddEvidenceResult {
+  """
+  Ids of the added Evidence.
+  """
+  addedEvidence: [String]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Remove Evidence Result Type
+"""
+type RemoveEvidenceResult {
+  """
+  Ids of the removed Evidence.
+  """
+  removedEvidence: [String]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Update Test Run Step Input
+"""
+input UpdateTestRunStepInput {
+  """
+  Comment to add to the Test Run Step.
+  """
+  comment: String
+
+  """
+  Status to set to the Test Run Step.
+  """
+  status: String
+
+  """
+  Evidence of the Test Run Step.
+  """
+  evidence: TestRunEvidenceOperationsInput
+
+  """
+  Defects of the Test Run Step.
+  """
+  defects: TestRunDefectOperationsInput
+
+  """
+  Actual Result of the Test Run Step.
+  """
+  actualResult: String
+}
+
+"""
+Test Run Evidence Operations Input
+"""
+input TestRunEvidenceOperationsInput {
+  """
+  Evidence to add to the Test Run Step.
+  """
+  add: [AttachmentDataInput]
+
+  """
+  Evidence ids to remove from the Test Run Step.
+  """
+  removeIds: [String]
+
+  """
+  Evidence filenames to remove from the Test Run Step.
+  """
+  removeFilenames: [String]
+}
+
+"""
+Test Run Defect Operations Input
+"""
+input TestRunDefectOperationsInput {
+  """
+  Defects to add to the Test Run Step.
+  """
+  add: [String]
+
+  """
+  Defects to remove from the Test Run Step.
+  """
+  remove: [String]
+}
+
+"""
+Update Test Run Step Result Type
+"""
+type UpdateTestRunStepResult {
+  """
+  Ids of the added Defects.
+  """
+  addedDefects: [String]
+
+  """
+  Ids of the removed Defects.
+  """
+  removedDefects: [String]
+
+  """
+  Ids of the added Evidence.
+  """
+  addedEvidence: [String]
+
+  """
+  Ids of the removed Evidence.
+  """
+  removedEvidence: [String]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Remove defects Result Type
+"""
+type RemoveDefectsResult {
+  """
+  Ids of the removed Defects.
+  """
+  removedDefects: [String]
+
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Update Test Run Step Status Result Type
+"""
+type UpdateTestRunStepStatusResult {
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Update Test Run Example Status Result Type
+"""
+type UpdateTestRunExampleStatusResult {
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}
+
+"""
+Update Test Run iteration status result type
+"""
+type UpdateIterationStatusResult {
+  """
+  Warnings generated during the operation.
+  """
+  warnings: [String]
+}

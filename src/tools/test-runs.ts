@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { RequestOptions, XrayCloudClient } from "../client.js";
 import { ANNOTATIONS, jqlQuote, toolResult, withWarnings, XrayToolError } from "../helpers.js";
+import { untilIndexed } from "../lookups.js";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".json": "application/json",
@@ -25,6 +26,14 @@ interface Evidence {
   filename: string;
   mimeType: string;
   data: string;
+}
+
+/** Xray only accepts YYYY-MM-DDTHH:mm:ssZ; normalize any parseable timestamp to that (UTC, no millis). */
+function xrayTimestamp(value: string | undefined, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new XrayToolError(`${field} is not a valid timestamp: ${value}`);
+  return `${date.toISOString().slice(0, 19)}Z`;
 }
 
 /** Read files from disk and turn them into Xray AttachmentDataInput evidence (base64, MIME by extension). */
@@ -78,33 +87,39 @@ async function findRun(
   testKey: string,
   opts?: RequestOptions,
 ): Promise<TestRun> {
-  const data = await client.graphql<{
-    getTestExecutions: {
-      results: Array<{ issueId: string; testRuns: { results: TestRun[] } }>;
-    };
-  }>(
-    `query ($jql: String!) {
-      getTestExecutions(jql: $jql, limit: 1) {
-        results {
-          issueId
-          testRuns(limit: 100) {
-            results {
-              id
-              status { name }
-              test { jira(fields: ["key"]) }
-              steps { id action status { name } comment actualResult }
+  type Exec = { issueId: string; testRuns: { results: TestRun[] } };
+  const matches = (r: TestRun) => r.test?.jira?.key?.toUpperCase() === testKey.toUpperCase();
+  let exec: Exec | undefined;
+  // Retry through index lag: the execution may be brand new, or the test just added to it.
+  const run = await untilIndexed(async () => {
+    const data = await client.graphql<{
+      getTestExecutions: {
+        results: Array<{ issueId: string; testRuns: { results: TestRun[] } }>;
+      };
+    }>(
+      `query ($jql: String!) {
+        getTestExecutions(jql: $jql, limit: 1) {
+          results {
+            issueId
+            testRuns(limit: 100) {
+              results {
+                id
+                status { name }
+                test { jira(fields: ["key"]) }
+                steps { id action status { name } comment actualResult }
+              }
             }
           }
         }
-      }
-    }`,
-    { jql: `key = ${jqlQuote(executionKey)}` },
-    opts,
-  );
+      }`,
+      { jql: `key = ${jqlQuote(executionKey)}` },
+      opts,
+    );
+    exec = data.getTestExecutions.results[0];
+    return exec?.testRuns.results.find(matches);
+  }, opts);
 
-  const exec = data.getTestExecutions.results[0];
   if (!exec) throw new XrayToolError(`Test execution ${executionKey} not found.`);
-  const run = exec.testRuns.results.find((r) => r.test?.jira?.key?.toUpperCase() === testKey.toUpperCase());
   if (!run) throw new XrayToolError(`Test ${testKey} not found in execution ${executionKey}.`);
   return run;
 }
@@ -333,14 +348,15 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
     "update_test_run",
     {
       title: "Update test run",
-      description: "Update run-level fields: comment, assignee, executor, and started/finished timestamps (ISO 8601).",
+      description:
+        "Update run-level fields: comment, assignee, executor, and started/finished timestamps (ISO 8601). Xray only accepts finished_on once the run has a final status (e.g. PASSED/FAILED): set the status first.",
       inputSchema: z.object({
         ...runKeys,
         comment: z.string().optional().describe("Run-level comment"),
         assignee_id: z.string().optional().describe("Atlassian accountId to assign the run to"),
         executed_by_id: z.string().optional().describe("Atlassian accountId of the executor"),
-        started_on: z.string().optional().describe("ISO 8601 start timestamp"),
-        finished_on: z.string().optional().describe("ISO 8601 finish timestamp"),
+        started_on: z.string().optional().describe("Start timestamp (ISO 8601; normalized to UTC seconds)"),
+        finished_on: z.string().optional().describe("Finish timestamp (ISO 8601; normalized to UTC seconds)"),
       }),
       outputSchema: z.object({
         ...runRef,
@@ -355,8 +371,8 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
         comment,
         assigneeId: assignee_id,
         executedById: executed_by_id,
-        startedOn: started_on,
-        finishedOn: finished_on,
+        startedOn: xrayTimestamp(started_on, "started_on"),
+        finishedOn: xrayTimestamp(finished_on, "finished_on"),
       };
       const provided = Object.entries(fields).filter(([, v]) => v !== undefined);
       if (!provided.length) throw new XrayToolError("Nothing to update — provide at least one field.");
