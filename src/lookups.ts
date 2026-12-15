@@ -24,22 +24,41 @@ export async function untilIndexed<T>(
   lookup: () => Promise<T | undefined>,
   opts?: RequestOptions,
 ): Promise<T | undefined> {
-  const first = await lookup();
+  let lastLagError: unknown;
+  const attempt = async () => {
+    try {
+      return await lookup();
+    } catch (err) {
+      // Xray sometimes reports index lag as an error instead of an empty result.
+      if (!isIndexLagError(err)) throw err;
+      lastLagError = err;
+      return undefined;
+    }
+  };
+  const first = await attempt();
   if (first !== undefined) return first;
   for (const delay of lookupRetryDelays()) {
     await sleep(delay, undefined, opts?.signal ? { signal: opts.signal } : undefined);
-    const found = await lookup();
+    const found = await attempt();
     if (found !== undefined) return found;
   }
+  if (lastLagError) throw lastLagError;
   return undefined;
 }
 
+/** Xray's error for an issue whose Jira data is not indexed yet (e.g. just created). */
+function isIndexLagError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /may need to be re-indexed|Error collecting jira information/i.test(message);
+}
+
 /** Xray issue kinds, mapped to their GraphQL list query and a human label. */
-const KINDS = {
-  test: { query: "getTests", label: "Test" },
-  testPlan: { query: "getTestPlans", label: "Test plan" },
-  testSet: { query: "getTestSets", label: "Test set" },
-  testExecution: { query: "getTestExecutions", label: "Test execution" },
+export const KINDS = {
+  test: { query: "getTests", label: "Test", delete: "deleteTest" },
+  precondition: { query: "getPreconditions", label: "Precondition", delete: "deletePrecondition" },
+  testPlan: { query: "getTestPlans", label: "Test plan", delete: "deleteTestPlan" },
+  testSet: { query: "getTestSets", label: "Test set", delete: "deleteTestSet" },
+  testExecution: { query: "getTestExecutions", label: "Test execution", delete: "deleteTestExecution" },
 } as const;
 
 export type IssueKind = keyof typeof KINDS;
@@ -64,29 +83,32 @@ export async function resolveIssueId(
   return issueId;
 }
 
-export interface ResolvedTests {
-  /** issueIds of the tests that exist, in Xray's order. */
+export interface ResolvedIssues {
+  /** issueIds of the issues that exist, in Xray's order. */
   issueIds: string[];
   /** Requested keys that were not found. */
   missing: string[];
 }
 
-/** Resolve test keys to issueIds; throws XrayToolError if none of them exist. */
-export async function resolveTestIds(
+/** Resolve issue keys of one kind to issueIds; throws XrayToolError if none of them exist. */
+export async function resolveIssueIds(
   client: XrayCloudClient,
+  kind: IssueKind,
   keys: readonly string[],
   opts?: RequestOptions,
-): Promise<ResolvedTests> {
+): Promise<ResolvedIssues> {
+  const { query, label } = KINDS[kind];
+  if (!keys.length) throw new XrayToolError(`No ${label.toLowerCase()} keys given.`);
   type Found = Array<{ issueId: string; jira: { key: string } }>;
-  const fetchTests = async (): Promise<Found> => {
-    const data = await client.graphql<{ getTests: { results: Found } }>(
+  const fetchIssues = async (): Promise<Found> => {
+    const data = await client.graphql<Record<string, { results: Found }>>(
       `query ($jql: String!, $limit: Int!) {
-        getTests(jql: $jql, limit: $limit) { results { issueId jira(fields: ["key"]) } }
+        ${query}(jql: $jql, limit: $limit) { results { issueId jira(fields: ["key"]) } }
       }`,
-      { jql: jqlKeyIn(keys), limit: keys.length },
+      { jql: jqlKeyIn(keys), limit: Math.min(keys.length, 100) },
       opts,
     );
-    return data.getTests.results;
+    return data[query]?.results ?? [];
   };
   const missingFrom = (results: Found) => {
     const found = new Set(results.map((t) => t.jira?.key?.toUpperCase()));
@@ -94,14 +116,37 @@ export async function resolveTestIds(
   };
 
   // Retry while some keys are missing (index lag); settle for the last answer afterwards.
-  let results = await fetchTests();
+  let results = await fetchIssues();
   for (const delay of lookupRetryDelays()) {
     if (!missingFrom(results).length) break;
     await sleep(delay, undefined, opts?.signal ? { signal: opts.signal } : undefined);
-    results = await fetchTests();
+    results = await fetchIssues();
   }
-  if (!results.length) throw new XrayToolError(`None of the tests were found: ${keys.join(", ")}`);
+  if (!results.length) {
+    throw new XrayToolError(`None of the ${label.toLowerCase()}s were found: ${keys.join(", ")}`);
+  }
   return { issueIds: results.map((t) => t.issueId), missing: missingFrom(results) };
+}
+
+/** Resolve test keys to issueIds; throws XrayToolError if none of them exist. */
+export function resolveTestIds(client: XrayCloudClient, keys: readonly string[], opts?: RequestOptions) {
+  return resolveIssueIds(client, "test", keys, opts);
+}
+
+/** Resolve a Jira project key (or id) to its numeric project id. */
+export async function resolveProjectId(
+  client: XrayCloudClient,
+  projectKey: string,
+  opts?: RequestOptions,
+): Promise<string> {
+  const data = await client.graphql<{ getProjectSettings: { projectId: string | null } | null }>(
+    `query ($project: String) { getProjectSettings(projectIdOrKey: $project) { projectId } }`,
+    { project: projectKey },
+    opts,
+  );
+  const projectId = data.getProjectSettings?.projectId;
+  if (!projectId) throw new XrayToolError(`Project ${projectKey} not found (or Xray is not enabled for it).`);
+  return projectId;
 }
 
 export type TestTypeKind = "Steps" | "Gherkin" | "Unstructured";

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { describe, expect, it } from "vitest";
+import { EXPECTED_TOOL_COUNT } from "./harness.js";
 
 // Exercises the shipped entrypoint (dist/index.js) exactly as an MCP host launches it.
 // Run `npm run build` first; CI builds before testing.
@@ -32,7 +33,7 @@ describe.skipIf(!existsSync(entry))("stdio entrypoint (dist)", () => {
         typeof expectedVersion === "string" ? expectedVersion : expect.stringMatching(expectedVersion),
       );
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(33);
+      expect(tools).toHaveLength(EXPECTED_TOOL_COUNT);
 
       const result = await client.callTool({ name: "get_test", arguments: { test_key: "OEP-1" } });
       expect(result.isError).toBe(true);

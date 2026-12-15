@@ -3,8 +3,19 @@ import { basename, extname } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { RequestOptions, XrayCloudClient } from "../client.js";
-import { ANNOTATIONS, jqlQuote, toolResult, withWarnings, XrayToolError } from "../helpers.js";
-import { untilIndexed } from "../lookups.js";
+import {
+  ANNOTATIONS,
+  listInput,
+  moreHint,
+  pageInfo,
+  pagingInput,
+  pagingOutput,
+  toList,
+  toolResult,
+  withWarnings,
+  XrayToolError,
+} from "../helpers.js";
+import { resolveIssueId, resolveIssueIds, untilIndexed } from "../lookups.js";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".json": "application/json",
@@ -66,62 +77,80 @@ async function collectEvidence(
   ];
 }
 
+interface EvidenceRef {
+  id: string;
+  filename: string;
+}
 interface RunStep {
   id: string;
   action: string | null;
   status: { name: string } | null;
   comment: string | null;
   actualResult: string | null;
+  defects: string[] | null;
+  evidence: EvidenceRef[] | null;
 }
 interface TestRun {
   id: string;
   status: { name: string } | null;
-  test: { jira: { key: string } } | null;
-  steps: RunStep[];
+  comment: string | null;
+  startedOn: string | null;
+  finishedOn: string | null;
+  executedById: string | null;
+  assigneeId: string | null;
+  defects: string[] | null;
+  evidence: EvidenceRef[] | null;
+  steps: RunStep[] | null;
 }
 
-/** Resolve a single test run (and its steps, with ids) from an execution key + test key. */
+const RUN_FIELDS = `
+  id
+  status { name }
+  comment
+  startedOn
+  finishedOn
+  executedById
+  assigneeId
+  defects
+  evidence { id filename }
+  steps { id action status { name } comment actualResult defects evidence { id filename } }
+`;
+
+/**
+ * Resolve the run of one test in one execution. Looks the run up directly by issue ids, so it
+ * works for executions of any size (no first-100-runs limit).
+ */
 async function findRun(
   client: XrayCloudClient,
   executionKey: string,
   testKey: string,
   opts?: RequestOptions,
 ): Promise<TestRun> {
-  type Exec = { issueId: string; testRuns: { results: TestRun[] } };
-  const matches = (r: TestRun) => r.test?.jira?.key?.toUpperCase() === testKey.toUpperCase();
-  let exec: Exec | undefined;
-  // Retry through index lag: the execution may be brand new, or the test just added to it.
+  const [execIssueId, testIssueId] = await Promise.all([
+    resolveIssueId(client, "testExecution", executionKey, opts),
+    resolveIssueId(client, "test", testKey, opts),
+  ]);
+  // The run may lag behind a test that was just added to the execution.
   const run = await untilIndexed(async () => {
-    const data = await client.graphql<{
-      getTestExecutions: {
-        results: Array<{ issueId: string; testRuns: { results: TestRun[] } }>;
-      };
-    }>(
-      `query ($jql: String!) {
-        getTestExecutions(jql: $jql, limit: 1) {
-          results {
-            issueId
-            testRuns(limit: 100) {
-              results {
-                id
-                status { name }
-                test { jira(fields: ["key"]) }
-                steps { id action status { name } comment actualResult }
-              }
-            }
-          }
-        }
+    const data = await client.graphql<{ getTestRun: TestRun | null }>(
+      `query ($testIssueId: String, $testExecIssueId: String) {
+        getTestRun(testIssueId: $testIssueId, testExecIssueId: $testExecIssueId) { ${RUN_FIELDS} }
       }`,
-      { jql: `key = ${jqlQuote(executionKey)}` },
+      { testIssueId, testExecIssueId: execIssueId },
       opts,
     );
-    exec = data.getTestExecutions.results[0];
-    return exec?.testRuns.results.find(matches);
+    return data.getTestRun ?? undefined;
   }, opts);
-
-  if (!exec) throw new XrayToolError(`Test execution ${executionKey} not found.`);
-  if (!run) throw new XrayToolError(`Test ${testKey} not found in execution ${executionKey}.`);
+  if (!run) throw new XrayToolError(`Test ${testKey} is not in execution ${executionKey}.`);
   return run;
+}
+
+/** Resolve a 1-based step number of a run to its step, or throw. */
+function stepOf(run: TestRun, stepNumber: number): RunStep {
+  const steps = run.steps ?? [];
+  const step = steps[stepNumber - 1];
+  if (!step) throw new XrayToolError(`Step ${stepNumber} not found — run has ${steps.length} steps.`);
+  return step;
 }
 
 const runKeys = {
@@ -145,17 +174,26 @@ const runRef = {
   testKey: z.string(),
 };
 
+const evidenceRefOutput = z.array(z.object({ id: z.string(), filename: z.string() }));
+
 export function registerTestRunTools(server: McpServer, client: XrayCloudClient) {
   server.registerTool(
     "get_test_run",
     {
       title: "Get test run",
       description:
-        "Get a test run within an execution: its run id, overall status, and each step's id + per-step status/actual result. Use this to find step ids before updating steps.",
+        "Get a test run within an execution: run id, overall status, timing, run-level defects/evidence, and each step's id, status, actual result, comment, defects and evidence. Use this to find step numbers/ids and evidence ids before updating or removing.",
       inputSchema: z.object(runKeys),
       outputSchema: z.object({
         ...runRef,
         status: z.string().nullable(),
+        comment: z.string().nullable(),
+        startedOn: z.string().nullable(),
+        finishedOn: z.string().nullable(),
+        executedById: z.string().nullable(),
+        assigneeId: z.string().nullable(),
+        defects: z.array(z.string()),
+        evidence: evidenceRefOutput,
         steps: z.array(
           z.object({
             number: z.number().describe("1-based step number"),
@@ -164,6 +202,8 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
             status: z.string().describe("Step status; TODO when not yet executed"),
             actualResult: z.string().nullable(),
             comment: z.string().nullable(),
+            defects: z.array(z.string()),
+            evidence: evidenceRefOutput,
           }),
         ),
       }),
@@ -177,23 +217,37 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
         executionKey: test_execution_key,
         testKey: test_key,
         status: run.status?.name ?? null,
-        steps: run.steps.map((s, i) => ({
+        comment: run.comment || null,
+        startedOn: run.startedOn ?? null,
+        finishedOn: run.finishedOn ?? null,
+        executedById: run.executedById ?? null,
+        assigneeId: run.assigneeId ?? null,
+        defects: run.defects ?? [],
+        evidence: run.evidence ?? [],
+        steps: (run.steps ?? []).map((s, i) => ({
           number: i + 1,
           id: s.id,
           action: s.action ?? "",
           status: s.status?.name ?? "TODO",
           actualResult: s.actualResult || null,
           comment: s.comment || null,
+          defects: s.defects ?? [],
+          evidence: s.evidence ?? [],
         })),
       };
 
       let md = `# Test run: ${test_key} in ${test_execution_key}\n`;
-      md += `- runId: ${run.id}\n- Overall status: ${structured.status ?? "?"}\n\n`;
-      md += `## Steps (${structured.steps.length})\n`;
+      md += `- runId: ${run.id}\n- Overall status: ${structured.status ?? "?"}\n`;
+      if (structured.comment) md += `- Comment: ${structured.comment}\n`;
+      if (structured.defects.length) md += `- Defects: ${structured.defects.join(", ")}\n`;
+      if (structured.evidence.length) md += `- Evidence: ${structured.evidence.map((e) => e.filename).join(", ")}\n`;
+      md += `\n## Steps (${structured.steps.length})\n`;
       for (const s of structured.steps) {
         md += `${s.number}. [${s.status}] ${s.action}`;
         if (s.actualResult) md += `\n   actual: ${s.actualResult}`;
         if (s.comment) md += `\n   comment: ${s.comment}`;
+        if (s.defects.length) md += `\n   defects: ${s.defects.join(", ")}`;
+        if (s.evidence.length) md += `\n   evidence: ${s.evidence.map((e) => e.filename).join(", ")}`;
         md += "\n";
       }
       return toolResult(md, structured);
@@ -309,10 +363,7 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
       }
 
       const run = await findRun(client, test_execution_key, test_key, { signal });
-      const step = run.steps[step_number - 1];
-      if (!step) {
-        throw new XrayToolError(`Step ${step_number} not found — run has ${run.steps.length} steps.`);
-      }
+      const step = stepOf(run, step_number);
 
       const data = await client.graphql<{
         updateTestRunStep: { addedDefects: string[] | null; warnings: string[] | null };
@@ -509,6 +560,243 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
       return toolResult(
         `Test run for **${test_key}** in **${test_execution_key}** reset & re-synced to the current test definition.`,
         { runId: run.id, executionKey: test_execution_key, testKey: test_key },
+      );
+    },
+  );
+
+  server.registerTool(
+    "get_test_run_history",
+    {
+      title: "Get test run history",
+      description:
+        "Runs of one or more tests across all executions (newest Xray order), optionally filtered by status, executions or a test plan. Use it to see how a test has performed over time.",
+      inputSchema: z.object({
+        test_keys: listInput("Test issue keys whose runs to list"),
+        statuses: listInput("Only runs in these statuses, e.g. FAILED").optional(),
+        test_execution_keys: listInput("Only runs in these executions").optional(),
+        test_plan_key: z.string().optional().describe("Only runs in executions of this test plan"),
+        ...pagingInput,
+      }),
+      outputSchema: z.object({
+        ...pagingOutput,
+        runs: z.array(
+          z.object({
+            runId: z.string(),
+            testKey: z.string().nullable(),
+            executionKey: z.string().nullable(),
+            executionSummary: z.string().nullable(),
+            status: z.string().nullable(),
+            startedOn: z.string().nullable(),
+            finishedOn: z.string().nullable(),
+            executedById: z.string().nullable(),
+            defects: z.array(z.string()),
+          }),
+        ),
+      }),
+      annotations: ANNOTATIONS.readOnly,
+    },
+    async ({ test_keys, statuses, test_execution_keys, test_plan_key, limit, start }, ctx) => {
+      const signal = ctx.mcpReq.signal;
+      const tests = await resolveIssueIds(client, "test", toList(test_keys), { signal });
+      const execKeys = toList(test_execution_keys);
+      const execs = execKeys.length ? await resolveIssueIds(client, "testExecution", execKeys, { signal }) : null;
+      const planId = test_plan_key ? await resolveIssueId(client, "testPlan", test_plan_key, { signal }) : null;
+
+      const data = await client.graphql<{
+        getTestRuns: {
+          total: number;
+          results: Array<{
+            id: string;
+            status: { name: string } | null;
+            startedOn: string | null;
+            finishedOn: string | null;
+            executedById: string | null;
+            defects: string[] | null;
+            test: { jira: { key: string } } | null;
+            testExecution: { jira: { key: string; summary: string } } | null;
+          }>;
+        };
+      }>(
+        `query ($testIssueIds: [String], $testExecIssueIds: [String], $statuses: [String], $testPlanIssueIds: [String], $limit: Int!, $start: Int) {
+          getTestRuns(testIssueIds: $testIssueIds, testExecIssueIds: $testExecIssueIds, statuses: $statuses, testPlanIssueIds: $testPlanIssueIds, limit: $limit, start: $start) {
+            total
+            results {
+              id
+              status { name }
+              startedOn
+              finishedOn
+              executedById
+              defects
+              test { jira(fields: ["key"]) }
+              testExecution { jira(fields: ["key", "summary"]) }
+            }
+          }
+        }`,
+        {
+          testIssueIds: tests.issueIds,
+          testExecIssueIds: execs?.issueIds,
+          statuses: toList(statuses).length ? toList(statuses) : undefined,
+          testPlanIssueIds: planId ? [planId] : undefined,
+          limit,
+          start,
+        },
+        { signal },
+      );
+
+      const runs = data.getTestRuns.results.map((r) => ({
+        runId: r.id,
+        testKey: r.test?.jira?.key ?? null,
+        executionKey: r.testExecution?.jira?.key ?? null,
+        executionSummary: r.testExecution?.jira?.summary ?? null,
+        status: r.status?.name ?? null,
+        startedOn: r.startedOn ?? null,
+        finishedOn: r.finishedOn ?? null,
+        executedById: r.executedById ?? null,
+        defects: r.defects ?? [],
+      }));
+      const page = pageInfo(data.getTestRuns.total, start, runs.length);
+      const lines = runs.map(
+        (r) =>
+          `- **${r.executionKey ?? "?"}** (${r.executionSummary ?? ""}) — ${r.testKey ?? "?"}: **${r.status ?? "?"}**` +
+          `${r.finishedOn ? ` · finished ${r.finishedOn}` : ""}${r.defects.length ? ` · defects ${r.defects.join(", ")}` : ""}`,
+      );
+      let md = runs.length ? `Found ${page.total} run(s):\n\n${lines.join("\n")}` : "No runs found.";
+      if (tests.missing.length) md += `\n\nNot found: ${tests.missing.join(", ")}`;
+      return toolResult(md + moreHint(page), { ...page, runs });
+    },
+  );
+
+  server.registerTool(
+    "remove_defects_from_test_run",
+    {
+      title: "Remove defects from test run",
+      description:
+        "Unlink defects from a test run — from the whole run, or from one step when step_number is given. The defect issues themselves are not changed.",
+      inputSchema: z.object({
+        ...runKeys,
+        defect_keys: listInput("Defect issue keys to unlink"),
+        step_number: z.number().int().min(1).optional().describe("1-based step number; omit for run-level defects"),
+      }),
+      outputSchema: z.object({
+        ...runRef,
+        stepNumber: z.number().nullable(),
+        removedDefects: z.array(z.string()),
+        warnings: z.array(z.string()),
+      }),
+      annotations: ANNOTATIONS.overwrite,
+    },
+    async ({ test_execution_key, test_key, defect_keys, step_number }, ctx) => {
+      const signal = ctx.mcpReq.signal;
+      const issues = toList(defect_keys);
+      if (!issues.length) throw new XrayToolError("Provide at least one defect key.");
+      const run = await findRun(client, test_execution_key, test_key, { signal });
+
+      let removed: string[];
+      let warnings: string[] = [];
+      if (step_number) {
+        const step = stepOf(run, step_number);
+        const data = await client.graphql<{
+          removeDefectsFromTestRunStep: { removedDefects: string[] | null; warnings: string[] | null };
+        }>(
+          `mutation ($testRunId: String!, $stepId: String!, $issues: [String]!) {
+            removeDefectsFromTestRunStep(testRunId: $testRunId, stepId: $stepId, issues: $issues) { removedDefects warnings }
+          }`,
+          { testRunId: run.id, stepId: step.id, issues },
+          { signal },
+        );
+        removed = data.removeDefectsFromTestRunStep.removedDefects ?? [];
+        warnings = data.removeDefectsFromTestRunStep.warnings ?? [];
+      } else {
+        await client.graphql(
+          `mutation ($id: String!, $issues: [String]!) { removeDefectsFromTestRun(id: $id, issues: $issues) }`,
+          { id: run.id, issues },
+          { signal },
+        );
+        removed = issues;
+      }
+      const where = step_number ? `step ${step_number} of the run` : "the run";
+      return toolResult(
+        withWarnings(`Unlinked ${removed.length} defect(s) from ${where} for **${test_key}**.`, warnings),
+        {
+          runId: run.id,
+          executionKey: test_execution_key,
+          testKey: test_key,
+          stepNumber: step_number ?? null,
+          removedDefects: removed,
+          warnings,
+        },
+      );
+    },
+  );
+
+  server.registerTool(
+    "remove_evidence_from_test_run",
+    {
+      title: "Remove evidence from test run",
+      description:
+        "Delete evidence attachments from a test run — run-level, or from one step when step_number is given. Identify them by id or filename (see get_test_run).",
+      inputSchema: z.object({
+        ...runKeys,
+        evidence_ids: listInput("Evidence ids to remove").optional(),
+        filenames: listInput("Evidence file names to remove").optional(),
+        step_number: z.number().int().min(1).optional().describe("1-based step number; omit for run-level evidence"),
+      }),
+      outputSchema: z.object({
+        ...runRef,
+        stepNumber: z.number().nullable(),
+        removedEvidence: z.array(z.string()),
+        warnings: z.array(z.string()),
+      }),
+      annotations: ANNOTATIONS.overwrite,
+    },
+    async ({ test_execution_key, test_key, evidence_ids, filenames, step_number }, ctx) => {
+      const signal = ctx.mcpReq.signal;
+      const evidenceIds = toList(evidence_ids);
+      const evidenceFilenames = toList(filenames);
+      if (!evidenceIds.length && !evidenceFilenames.length) {
+        throw new XrayToolError("Provide evidence_ids or filenames.");
+      }
+      const run = await findRun(client, test_execution_key, test_key, { signal });
+      const vars = {
+        evidenceIds: evidenceIds.length ? evidenceIds : undefined,
+        evidenceFilenames: evidenceFilenames.length ? evidenceFilenames : undefined,
+      };
+
+      type Removed = { removedEvidence: string[] | null; warnings: string[] | null };
+      let result: Removed;
+      if (step_number) {
+        const step = stepOf(run, step_number);
+        const data = await client.graphql<{ removeEvidenceFromTestRunStep: Removed }>(
+          `mutation ($testRunId: String!, $stepId: String!, $evidenceIds: [String], $evidenceFilenames: [String]) {
+            removeEvidenceFromTestRunStep(testRunId: $testRunId, stepId: $stepId, evidenceIds: $evidenceIds, evidenceFilenames: $evidenceFilenames) { removedEvidence warnings }
+          }`,
+          { testRunId: run.id, stepId: step.id, ...vars },
+          { signal },
+        );
+        result = data.removeEvidenceFromTestRunStep;
+      } else {
+        const data = await client.graphql<{ removeEvidenceFromTestRun: Removed }>(
+          `mutation ($id: String!, $evidenceIds: [String], $evidenceFilenames: [String]) {
+            removeEvidenceFromTestRun(id: $id, evidenceIds: $evidenceIds, evidenceFilenames: $evidenceFilenames) { removedEvidence warnings }
+          }`,
+          { id: run.id, ...vars },
+          { signal },
+        );
+        result = data.removeEvidenceFromTestRun;
+      }
+      const removed = result.removedEvidence ?? [];
+      const warnings = result.warnings ?? [];
+      const where = step_number ? `step ${step_number} of the run` : "the run";
+      return toolResult(
+        withWarnings(`Removed ${removed.length} evidence file(s) from ${where} for **${test_key}**.`, warnings),
+        {
+          runId: run.id,
+          executionKey: test_execution_key,
+          testKey: test_key,
+          stepNumber: step_number ?? null,
+          removedEvidence: removed,
+          warnings,
+        },
       );
     },
   );

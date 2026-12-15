@@ -3,7 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SERVER_VERSION } from "../server.js";
-import { connect, type Era, executionWithRuns, type FakeXray, fakeXray, schemaViolations, textOf } from "./harness.js";
+import {
+  aRun,
+  callsTo,
+  connect,
+  type Era,
+  EXPECTED_TOOL_COUNT,
+  echoIssues,
+  type FakeXray,
+  fakeXray,
+  routeGraphql,
+  schemaViolations,
+  textOf,
+} from "./harness.js";
 
 let xray: FakeXray;
 let mcp: Awaited<ReturnType<typeof connect>>;
@@ -30,7 +42,7 @@ describe.each<Era>(["modern", "legacy"])("protocol (%s era)", (era) => {
       expect(session.client.getInstructions()).toContain("Xray Cloud");
 
       const { tools } = await session.client.listTools();
-      expect(tools).toHaveLength(33);
+      expect(tools).toHaveLength(EXPECTED_TOOL_COUNT);
     } finally {
       await session.close();
     }
@@ -43,7 +55,7 @@ describe.each<Era>(["modern", "legacy"])("protocol (%s era)", (era) => {
     try {
       const result = await session.call("list_tests", { project_key: "OEP" });
       expect(textOf(result)).toBe("No tests found.");
-      expect(result.structuredContent).toEqual({ total: 0, tests: [] });
+      expect(result.structuredContent).toEqual({ total: 0, start: 0, nextStart: null, tests: [] });
     } finally {
       await session.close();
     }
@@ -168,9 +180,27 @@ describe("list_tests", () => {
     expect(text).toContain("**OEP-1**: Login test [Manual] (Open)");
     expect(result.structuredContent).toEqual({
       total: 2,
+      start: 0,
+      nextStart: null,
       tests: [
-        { key: "OEP-1", issueId: "1", summary: "Login test", status: "Open", priority: "High", testType: "Manual" },
-        { key: "OEP-2", issueId: "2", summary: "Logout test", status: "Done", priority: "Low", testType: "Cucumber" },
+        {
+          key: "OEP-1",
+          issueId: "1",
+          summary: "Login test",
+          status: "Open",
+          priority: "High",
+          testType: "Manual",
+          folder: null,
+        },
+        {
+          key: "OEP-2",
+          issueId: "2",
+          summary: "Logout test",
+          status: "Done",
+          priority: "Low",
+          testType: "Cucumber",
+          folder: null,
+        },
       ],
     });
   });
@@ -245,15 +275,13 @@ describe("get_test", () => {
 });
 
 describe("update_test_run_status", () => {
-  it("finds the run and updates its status", async () => {
-    xray.graphql
-      .mockResolvedValueOnce(
-        executionWithRuns([
-          { id: "run-1", key: "OEP-1" },
-          { id: "run-2", key: "OEP-2" },
-        ]),
-      )
-      .mockResolvedValueOnce({});
+  it("finds the run directly by issue ids and updates its status", async () => {
+    routeGraphql(xray, {
+      getTestExecutions: echoIssues(),
+      getTests: echoIssues(),
+      getTestRun: aRun("run-2"),
+      updateTestRunStatus: "ok",
+    });
 
     const result = await mcp.call("update_test_run_status", {
       test_execution_key: "OEP-100",
@@ -269,11 +297,18 @@ describe("update_test_run_status", () => {
       status: "PASSED",
       commentUpdated: false,
     });
-    expect(xray.graphql).toHaveBeenCalledTimes(2);
+    expect(callsTo(xray, "getTestRun")).toEqual([{ testIssueId: "id-OEP-2", testExecIssueId: "id-OEP-100" }]);
+    expect(callsTo(xray, "updateTestRunStatus")).toEqual([{ id: "run-2", status: "PASSED" }]);
   });
 
   it("also sets the comment when provided", async () => {
-    xray.graphql.mockResolvedValueOnce(executionWithRuns([{ id: "run-1", key: "OEP-1" }])).mockResolvedValue({});
+    routeGraphql(xray, {
+      getTestExecutions: echoIssues(),
+      getTests: echoIssues(),
+      getTestRun: aRun("run-1"),
+      updateTestRunStatus: "ok",
+      updateTestRunComment: "ok",
+    });
 
     await mcp.call("update_test_run_status", {
       test_execution_key: "OEP-100",
@@ -282,8 +317,18 @@ describe("update_test_run_status", () => {
       comment: "Bug found",
     });
 
-    expect(xray.graphql).toHaveBeenCalledTimes(3);
-    expect(xray.graphql.mock.calls[2]?.[1]).toEqual({ id: "run-1", comment: "Bug found" });
+    expect(callsTo(xray, "updateTestRunComment")).toEqual([{ id: "run-1", comment: "Bug found" }]);
+  });
+
+  it("reports a test that is not in the execution", async () => {
+    routeGraphql(xray, { getTestExecutions: echoIssues(), getTests: echoIssues(), getTestRun: null });
+    const result = await mcp.call("update_test_run_status", {
+      test_execution_key: "OEP-100",
+      test_key: "OEP-7",
+      status: "PASSED",
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("Test OEP-7 is not in execution OEP-100.");
   });
 
   it("returns a tool error when the execution is missing", async () => {
@@ -310,9 +355,12 @@ describe("update_test_run_step", () => {
   it("reads evidence files and sends them base64-encoded with the step update", async () => {
     const file = join(dir, "step1.json");
     await writeFile(file, '{"ok":true}');
-    xray.graphql
-      .mockResolvedValueOnce(executionWithRuns([{ id: "run-1", key: "OEP-1", steps: [{ id: "st-1" }] }]))
-      .mockResolvedValueOnce({ updateTestRunStep: { addedDefects: ["OEP-9"], warnings: [] } });
+    routeGraphql(xray, {
+      getTestExecutions: echoIssues(),
+      getTests: echoIssues(),
+      getTestRun: aRun("run-1", [{ id: "st-1" }]),
+      updateTestRunStep: { addedDefects: ["OEP-9"], warnings: [] },
+    });
 
     const result = await mcp.call("update_test_run_step", {
       test_execution_key: "OEP-100",
@@ -324,7 +372,7 @@ describe("update_test_run_step", () => {
     });
 
     expect(result.isError).toBeFalsy();
-    const vars = xray.graphql.mock.calls[1]?.[1] as { stepId: string; updateData: Record<string, unknown> };
+    const vars = callsTo(xray, "updateTestRunStep")[0] as { stepId: string; updateData: Record<string, unknown> };
     expect(vars.stepId).toBe("st-1");
     expect(vars.updateData).toEqual({
       status: "PASSED",
@@ -363,20 +411,22 @@ describe("update_test_run_step", () => {
 
 describe("collection tools", () => {
   it("add_tests_to_test_set reports keys that were not found", async () => {
-    xray.graphql
-      .mockResolvedValueOnce({ getTestSets: { results: [{ issueId: "set-1" }] } })
-      .mockResolvedValueOnce({ getTests: { results: [{ issueId: "t-1", jira: { key: "OEP-1" } }] } })
-      .mockResolvedValueOnce({ addTestsToTestSet: { addedTests: ["t-1"], warning: null } });
+    routeGraphql(xray, {
+      getTestSets: echoIssues(),
+      getTests: echoIssues(["OEP-404"]),
+      addTestsToTestSet: { added: ["id-OEP-1"], warning: null },
+    });
 
     const result = await mcp.call("add_tests_to_test_set", { test_set_key: "OEP-50", test_keys: ["OEP-1", "OEP-404"] });
 
     expect(textOf(result)).toContain("Not found: OEP-404");
     expect(result.structuredContent).toEqual({
       key: "OEP-50",
-      addedTestIssueIds: ["t-1"],
+      addedIssueIds: ["id-OEP-1"],
       notFoundKeys: ["OEP-404"],
       warnings: [],
     });
+    expect(callsTo(xray, "addTestsToTestSet")).toEqual([{ issueId: "id-OEP-50", ids: ["id-OEP-1"] }]);
   });
 
   it("create_test_execution fails on an unknown test plan before creating anything", async () => {
@@ -519,7 +569,10 @@ describe("live-tenant regressions", () => {
   });
 
   it("update_test_run normalizes timestamps to YYYY-MM-DDTHH:mm:ssZ", async () => {
-    xray.graphql.mockResolvedValueOnce(executionWithRuns([{ id: "run-1", key: "OEP-1" }])).mockResolvedValueOnce({
+    routeGraphql(xray, {
+      getTestExecutions: echoIssues(),
+      getTests: echoIssues(),
+      getTestRun: aRun("run-1"),
       updateTestRun: { warnings: [] },
     });
     await mcp.call("update_test_run", {
@@ -528,7 +581,7 @@ describe("live-tenant regressions", () => {
       started_on: "2026-12-15T10:20:30.456Z",
       finished_on: "2026-12-15T12:00:00+01:00",
     });
-    expect(xray.graphql.mock.calls[1]?.[1]).toMatchObject({
+    expect(callsTo(xray, "updateTestRun")[0]).toMatchObject({
       startedOn: "2026-12-15T10:20:30Z",
       finishedOn: "2026-12-15T11:00:00Z",
     });
@@ -558,6 +611,135 @@ describe("live-tenant regressions", () => {
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toMatchObject({ key: "OEP-1", summary: "Fresh" });
       expect(xray.graphql).toHaveBeenCalledTimes(2);
+    } finally {
+      process.env.XRAY_LOOKUP_RETRY_DELAYS_MS = "";
+    }
+  });
+});
+
+describe("gap-closing behaviour", () => {
+  it("pages list results and reports the next offset", async () => {
+    routeGraphql(xray, {
+      getTestPlans: {
+        total: 120,
+        results: Array.from({ length: 50 }, (_, i) => ({
+          issueId: `${i}`,
+          jira: { key: `P-${i}`, summary: "p", status: "Open" },
+        })),
+      },
+    });
+    const result = await mcp.call("list_test_plans", { project_key: "OEP", start: 50 });
+    expect(result.structuredContent).toMatchObject({ total: 120, start: 50, nextStart: 100 });
+    expect(textOf(result)).toContain("call again with start=100");
+    expect(callsTo(xray, "getTestPlans")[0]).toMatchObject({ start: 50, limit: 50, jql: 'project = "OEP"' });
+  });
+
+  it("list tools need a project or JQL; folder filters need a project", async () => {
+    let result = await mcp.call("list_test_sets", {});
+    expect(textOf(result)).toBe("Provide project_key or jql.");
+    result = await mcp.call("list_tests", { jql: "labels = x", folder_path: "/A" });
+    expect(textOf(result)).toBe("folder_path needs project_key.");
+  });
+
+  it("list_tests filters by repository folder through the project id", async () => {
+    routeGraphql(xray, { getProjectSettings: { projectId: "10463" }, getTests: { total: 0, results: [] } });
+    await mcp.call("list_tests", { project_key: "OEP", folder_path: "/Payments", include_subfolders: false });
+    expect(callsTo(xray, "getTests")[0]).toMatchObject({
+      projectId: "10463",
+      folder: { path: "/Payments", includeDescendants: false },
+    });
+  });
+
+  it("add_test_steps inserts at a 1-based position and reports progress", async () => {
+    routeGraphql(xray, {
+      getTests: echoIssues(),
+      addTestStep: { id: "new" },
+    });
+    const progress: number[] = [];
+    const result = await mcp.client.callTool(
+      {
+        name: "add_test_steps",
+        arguments: { test_key: "T-1", steps: [{ action: "a" }, { action: "b" }], position: 2 },
+      },
+      { onprogress: (p) => progress.push(p.progress) },
+    );
+    expect(result.isError).toBeFalsy();
+    expect(callsTo(xray, "addTestStep").map((v) => v.position)).toEqual([2, 3]);
+    expect(progress).toEqual([1, 2]);
+  });
+
+  it("remove_test_steps resolves all step ids from one snapshot before removing", async () => {
+    routeGraphql(xray, {
+      getTests: (v: Record<string, unknown>) => ({
+        results: [{ ...echoIssues()(v).results[0], steps: [{ id: "s1" }, { id: "s2" }, { id: "s3" }] }],
+      }),
+      removeTestStep: "ok",
+    });
+    const result = await mcp.call("remove_test_steps", { test_key: "T-1", step_numbers: [3, 1] });
+    expect(callsTo(xray, "removeTestStep").map((v) => v.stepId)).toEqual(["s1", "s3"]);
+    expect(result.structuredContent).toEqual({ key: "T-1", removedStepNumbers: [1, 3], remainingSteps: 1 });
+  });
+
+  it("remove_test_steps rejects out-of-range numbers before removing anything", async () => {
+    routeGraphql(xray, {
+      getTests: (v: Record<string, unknown>) => ({
+        results: [{ ...echoIssues()(v).results[0], steps: [{ id: "s1" }] }],
+      }),
+      removeTestStep: "ok",
+    });
+    const result = await mcp.call("remove_test_steps", { test_key: "T-1", step_numbers: [1, 2] });
+    expect(textOf(result)).toBe("Step(s) 2 not found — test has 1 steps.");
+    expect(callsTo(xray, "removeTestStep")).toEqual([]);
+  });
+
+  it("delete_xray_issue refuses when the key is not of the stated kind", async () => {
+    routeGraphql(xray, { getTestPlans: { results: [] }, deleteTestPlan: "ok" });
+    const result = await mcp.call("delete_xray_issue", { key: "T-1", kind: "test_plan" });
+    expect(textOf(result)).toBe("Test plan T-1 not found.");
+    expect(callsTo(xray, "deleteTestPlan")).toEqual([]);
+  });
+
+  it("accepts key lists as arrays or comma-separated strings", async () => {
+    routeGraphql(xray, {
+      getTestSets: echoIssues(),
+      getTests: echoIssues(),
+      addTestsToTestSet: { added: ["id-A-1", "id-A-2"], warning: null },
+    });
+    await mcp.call("add_tests_to_test_set", { test_set_key: "S-1", test_keys: "A-1, A-2, A-1" });
+    expect(callsTo(xray, "addTestsToTestSet")[0]).toEqual({ issueId: "id-S-1", ids: ["id-A-1", "id-A-2"] });
+  });
+});
+
+describe("index-lag errors", () => {
+  it("retries when Xray reports index lag as an error, then succeeds", async () => {
+    process.env.XRAY_LOOKUP_RETRY_DELAYS_MS = "1";
+    try {
+      let calls = 0;
+      xray.graphql.mockImplementation(async () => {
+        calls++;
+        if (calls === 1) {
+          throw new Error(
+            "GraphQL errors: Error collecting jira information for issue '1', the project may need to be re-indexed!",
+          );
+        }
+        return {
+          getPreconditions: {
+            results: [
+              {
+                issueId: "1",
+                jira: { key: "PRE-1", summary: "P", status: "Open" },
+                preconditionType: { name: "Manual" },
+                definition: "d",
+                folder: null,
+                tests: { total: 0, results: [] },
+              },
+            ],
+          },
+        };
+      });
+      const result = await mcp.call("get_precondition", { precondition_key: "PRE-1" });
+      expect(result.isError).toBeFalsy();
+      expect(calls).toBe(2);
     } finally {
       process.env.XRAY_LOOKUP_RETRY_DELAYS_MS = "";
     }

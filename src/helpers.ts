@@ -1,4 +1,5 @@
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/server";
+import * as z from "zod/v4";
 
 /** Format any value into a human-readable string. */
 export function str(val: unknown): string {
@@ -75,3 +76,66 @@ export const ANNOTATIONS = {
   /** Overwrites existing values and may append data on each call. */
   destructive: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 } satisfies Record<string, ToolAnnotations>;
+
+/**
+ * A list of issue keys (or other strings). Accepts a JSON array or a comma-separated string, so
+ * both `["A-1","A-2"]` and `"A-1, A-2"` work; normalize with {@link toList}.
+ */
+export function listInput(description: string) {
+  return z.union([z.array(z.string()), z.string()]).describe(`${description} (array, or comma-separated string)`);
+}
+
+/** Normalize a {@link listInput} value: trimmed, non-empty, de-duplicated. */
+export function toList(value: string | readonly string[] | undefined): string[] {
+  if (value === undefined) return [];
+  const items = typeof value === "string" ? value.split(",") : value;
+  return [...new Set(items.map((v) => v.trim()).filter(Boolean))];
+}
+
+/** Paging inputs shared by list tools. */
+export const pagingInput = {
+  limit: z.number().int().min(1).max(100).default(50).describe("Page size (1-100)"),
+  start: z.number().int().min(0).default(0).describe("Offset of the first result; pass the previous nextStart"),
+};
+
+/** Paging outputs shared by list tools. */
+export const pagingOutput = {
+  total: z.number().describe("Total matching items"),
+  start: z.number().describe("Offset of the first returned item"),
+  nextStart: z.number().nullable().describe("Offset of the next page, or null when this is the last page"),
+};
+
+/** Compute paging output fields from a result page. */
+export function pageInfo(total: number, start: number, returned: number) {
+  const next = start + returned;
+  return { total, start, nextStart: returned > 0 && next < total ? next : null };
+}
+
+/** Markdown hint for more pages. */
+export function moreHint(page: { nextStart: number | null }): string {
+  return page.nextStart === null ? "" : `\n\n_More results: call again with start=${page.nextStart}._`;
+}
+
+interface ProgressContext {
+  mcpReq: {
+    _meta?: { progressToken?: string | number } & Record<string, unknown>;
+    notify: (notification: { method: string; params?: Record<string, unknown> }) => Promise<void>;
+  };
+}
+
+/**
+ * Send an MCP progress notification when the client asked for progress (sent a progressToken).
+ * Best effort: a failed notification never fails the tool.
+ */
+export async function reportProgress(ctx: ProgressContext, progress: number, total: number, message: string) {
+  const progressToken = ctx.mcpReq._meta?.progressToken;
+  if (progressToken === undefined) return;
+  try {
+    await ctx.mcpReq.notify({
+      method: "notifications/progress",
+      params: { progressToken, progress, total, message },
+    });
+  } catch {
+    // Progress is advisory.
+  }
+}

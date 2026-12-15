@@ -82,31 +82,82 @@ export function textOf(result: { content?: unknown }): string {
   return block?.type === "text" ? (block.text ?? "") : "";
 }
 
-/** A getTestExecutions response holding the given runs (for findRun). */
-export function executionWithRuns(
-  runs: Array<{ id: string; key: string; steps?: Array<{ id: string; action?: string }> }>,
-) {
+/** Number of tools the server registers. */
+export const EXPECTED_TOOL_COUNT = 55;
+
+type Route = unknown | ((variables: Record<string, unknown>) => unknown);
+
+/** The first field a GraphQL document selects or mutates, e.g. "getTests" or "addTestStep". */
+export function rootField(query: string): string {
+  return /\{\s*(\w+)/.exec(query)?.[1] ?? "";
+}
+
+/**
+ * Answer fake GraphQL calls by their root field (order-independent). Each route is the value of
+ * that field, or a function of the call's variables. Unrouted calls fail the test loudly.
+ */
+export function routeGraphql(xray: FakeXray, routes: Record<string, Route>) {
+  xray.graphql.mockImplementation(async (...args: unknown[]) => {
+    const query = String(args[0]);
+    const variables = (args[1] ?? {}) as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+    // Multi-root queries (e.g. get_project_settings) get every routed root they mention.
+    for (const [field, route] of Object.entries(routes)) {
+      if (new RegExp(`\\b${field}\\s*\\(`).test(query) || rootField(query) === field) {
+        data[field] =
+          typeof route === "function" ? (route as (v: Record<string, unknown>) => unknown)(variables) : route;
+      }
+    }
+    if (!Object.keys(data).length) throw new Error(`unrouted GraphQL call: ${rootField(query)}`);
+    return data;
+  });
+}
+
+/** Variables of every call to a root field, in call order. */
+export function callsTo(xray: FakeXray, field: string): Array<Record<string, unknown>> {
+  return xray.graphql.mock.calls
+    .filter((c) => rootField(String(c[0])) === field)
+    .map((c) => (c[1] ?? {}) as Record<string, unknown>);
+}
+
+/** Quoted values in a JQL string (the keys of `key = "X"` / `key in ("A", "B")`). */
+export function keysInJql(jql: unknown): string[] {
+  return [...String(jql).matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1] ?? "");
+}
+
+/**
+ * A route for key lookups (getTests, getTestExecutions, …): echoes every key in the JQL back as an
+ * existing issue with issueId `id-<KEY>`, except the `missing` ones.
+ */
+export function echoIssues(missing: readonly string[] = []) {
+  return (variables: Record<string, unknown>) => {
+    const results = keysInJql(variables.jql)
+      .filter((k) => !missing.includes(k))
+      .map((k) => ({ issueId: `id-${k}`, jira: { key: k, summary: `Summary of ${k}`, status: "Open" } }));
+    return { total: results.length, results };
+  };
+}
+
+/** A getTestRun payload. */
+export function aRun(id: string, steps: Array<{ id: string; action?: string }> = []) {
   return {
-    getTestExecutions: {
-      results: [
-        {
-          issueId: "exec-1",
-          testRuns: {
-            results: runs.map((r) => ({
-              id: r.id,
-              status: { name: "TODO" },
-              test: { jira: { key: r.key } },
-              steps: (r.steps ?? []).map((s) => ({
-                id: s.id,
-                action: s.action ?? "",
-                status: null,
-                comment: null,
-                actualResult: null,
-              })),
-            })),
-          },
-        },
-      ],
-    },
+    id,
+    status: { name: "TODO" },
+    comment: null,
+    startedOn: null,
+    finishedOn: null,
+    executedById: null,
+    assigneeId: null,
+    defects: [],
+    evidence: [],
+    steps: steps.map((s) => ({
+      id: s.id,
+      action: s.action ?? "",
+      status: null,
+      comment: null,
+      actualResult: null,
+      defects: [],
+      evidence: [],
+    })),
   };
 }

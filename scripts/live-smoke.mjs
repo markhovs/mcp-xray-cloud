@@ -87,9 +87,12 @@ async function call(name, args) {
 }
 
 const tag = new Date().toISOString().slice(0, 16).replace("T", " ");
+const FOLDER = `/MCP smoke test ${tag.replace(/[: ]/g, "-")}`;
+let projectId;
+let folderCreated = false;
 try {
   const { tools } = await client.listTools();
-  check("tools/list", tools.length === 33 && tools.every((t) => t.outputSchema), `${tools.length} tools`);
+  check("tools/list", tools.length >= 55 && tools.every((t) => t.outputSchema), `${tools.length} tools`);
 
   // ---------- reads ----------
   let r = await call("list_tests", { project_key: PROJECT, limit: 3 });
@@ -102,6 +105,29 @@ try {
   check("list_test_sets", !r.isError && r.sc?.testSets, `total=${r.sc?.total}`);
   r = await call("get_test", { test_key: `${PROJECT}-999999999` });
   check("get_test unknown key → isError", r.isError, r.text);
+  r = await call("get_project_settings", { project_key: PROJECT });
+  check(
+    "get_project_settings",
+    !r.isError && r.sc?.testTypes?.some((t) => t.isDefault) && r.sc.runStatuses.length > 0,
+    r.isError
+      ? r.text
+      : `types=${r.sc.testTypes.length} runStatuses=${r.sc.runStatuses.map((x) => x.name)} envs=${r.sc.testEnvironments.length}`,
+  );
+  projectId = r.sc?.projectId;
+  r = await call("list_tests", { project_key: PROJECT, limit: 2, start: 2 });
+  check(
+    "list_tests paging",
+    !r.isError && r.sc?.start === 2 && r.sc?.nextStart === 4,
+    `start=${r.sc?.start} next=${r.sc?.nextStart}`,
+  );
+  r = await call("get_folder", { project_key: PROJECT });
+  check(
+    "get_folder /",
+    !r.isError && Array.isArray(r.sc?.subfolders),
+    r.isError
+      ? r.text
+      : `tests=${r.sc.testsCount} subfolders=${r.sc.subfolders.length} first=${r.sc.subfolders[0]?.path}`,
+  );
 
   // ---------- test authoring ----------
   r = await call("create_test", {
@@ -137,6 +163,98 @@ try {
       r.sc.labels.includes("mcp-smoke-test"),
     `steps=${r.sc?.steps?.length} type=${r.sc?.testType} labels=${r.sc?.labels}`,
   );
+  // Insert at position 1, check order, then remove it again.
+  r = await call("add_test_steps", {
+    test_key: TEST,
+    position: 1,
+    steps: [{ action: "Inserted first", result: "ok" }],
+  });
+  check("add_test_steps at position 1", !r.isError, r.text);
+  r = await call("get_test", { test_key: TEST });
+  check(
+    "inserted step is step 1",
+    r.sc?.steps?.[0]?.action === "Inserted first" && r.sc.steps[1]?.action === "Open the app",
+    `order=${r.sc?.steps?.map((x) => x.action).join(" | ")}`,
+  );
+  r = await call("remove_test_steps", { test_key: TEST, step_numbers: [1] });
+  check("remove_test_steps", !r.isError && r.sc?.remainingSteps === 3, r.text);
+  r = await call("get_test", { test_key: TEST });
+  check(
+    "steps back to original",
+    r.sc?.steps?.length === 3 && r.sc.steps[0].action === "Open the app",
+    `order=${r.sc?.steps?.map((x) => x.action).join(" | ")}`,
+  );
+
+  r = await call("list_tests", { project_key: PROJECT, labels: ["mcp-smoke-test"], jql: `key = ${TEST}` });
+  check("list_tests jql + labels", r.sc?.tests?.[0]?.key === TEST, `total=${r.sc?.total}`);
+
+  // Folders
+  r = await call("create_folder", { project_key: PROJECT, path: FOLDER, test_keys: TEST });
+  folderCreated = !r.isError;
+  check(
+    "create_folder (+ test)",
+    !r.isError,
+    r.isError ? r.text : `path=${r.sc.folder.path} tests=${r.sc.folder.testsCount}`,
+  );
+  r = await call("get_folder", { project_key: PROJECT });
+  check(
+    "get_folder lists the new folder",
+    r.sc?.subfolders?.some((f) => f.path === FOLDER),
+    r.isError ? r.text : `subfolders=${r.sc?.subfolders?.map((f) => `${f.path}(${f.testsCount})`)}`,
+  );
+  r = await call("get_folder", { project_key: PROJECT, path: FOLDER });
+  check("get_folder on the new folder", r.sc?.testsCount === 1, r.isError ? r.text : `tests=${r.sc?.testsCount}`);
+  r = await call("list_tests", { project_key: PROJECT, folder_path: FOLDER });
+  check(
+    "list_tests folder_path",
+    r.sc?.tests?.some((t) => t.key === TEST && t.folder === FOLDER),
+    r.isError ? r.text : `total=${r.sc?.total} folder=${r.sc?.tests?.[0]?.folder}`,
+  );
+  r = await call("update_test", { test_key: TEST, folder_path: "/" });
+  check("update_test folder → root", !r.isError && r.sc?.updated?.includes("folder"), r.text);
+  r = await call("move_tests_to_folder", { project_key: PROJECT, path: FOLDER, test_keys: TEST });
+  check("move_tests_to_folder", !r.isError, r.text);
+  r = await call("get_test", { test_key: TEST });
+  check("get_test shows folder", r.sc?.folder === FOLDER, `folder=${r.sc?.folder}`);
+
+  // Preconditions
+  r = await call("create_precondition", {
+    project_key: PROJECT,
+    summary: `[MCP smoke test] ${tag} precondition — safe to delete`,
+    labels: "mcp-smoke-test",
+    definition: "User is logged in (smoke)",
+    test_keys: TEST,
+  });
+  check(
+    "create_precondition (+ test)",
+    !r.isError && r.sc?.linkedTestIssueIds?.length === 1,
+    r.isError ? r.text : r.sc.key,
+  );
+  if (!r.isError) created.precondition = { key: r.sc.key, issueId: r.sc.issueId };
+  if (created.precondition) {
+    const PRE = created.precondition.key;
+    r = await call("get_precondition", { precondition_key: PRE });
+    check(
+      "get_precondition",
+      r.sc?.definition === "User is logged in (smoke)" && r.sc.tests.some((t) => t.key === TEST),
+      r.isError ? r.text : `type=${r.sc.preconditionType} tests=${r.sc.testsPage.total}`,
+    );
+    r = await call("update_precondition", { precondition_key: PRE, definition: "User is logged in (edited)" });
+    check("update_precondition", !r.isError, r.text);
+    r = await call("remove_preconditions_from_test", { test_key: TEST, precondition_keys: PRE });
+    check("remove_preconditions_from_test", !r.isError && r.sc?.removedKeys?.length === 1, r.text);
+    r = await call("add_preconditions_to_test", { test_key: TEST, precondition_keys: [PRE] });
+    check("add_preconditions_to_test", !r.isError, `added=${r.sc?.addedIssueIds?.length} ${r.isError ? r.text : ""}`);
+    r = await call("get_test", { test_key: TEST });
+    check(
+      "get_test shows precondition",
+      r.sc?.preconditions?.some((x) => x.key === PRE),
+      `pre=${r.sc?.preconditions?.map((x) => x.key)}`,
+    );
+    r = await call("list_preconditions", { project_key: PROJECT, jql: `key = ${PRE}` });
+    check("list_preconditions", r.sc?.preconditions?.[0]?.key === PRE, `total=${r.sc?.total}`);
+  }
+
   r = await call("update_test", { test_key: TEST, test_type: "Manual Regression Test" });
   check("update_test change type", !r.isError && r.sc?.testTypeChangedTo === "Manual Regression Test", r.text);
   r = await call("update_test", { test_key: TEST, test_type: "manual feature test" });
@@ -169,38 +287,34 @@ try {
     check(
       "add_tests_to_test_plan (+ unknown key reported)",
       !r.isError && r.sc?.notFoundKeys?.length === 1,
-      `added=${r.sc?.addedTestIssueIds?.length} notFound=${r.sc?.notFoundKeys}`,
+      `added=${r.sc?.addedIssueIds?.length} notFound=${r.sc?.notFoundKeys}`,
     );
     r = await call("get_test_plan", { test_plan_key: created.testPlan.key });
-    check("get_test_plan", !r.isError && r.sc?.tests?.some((t) => t.key === TEST), `tests=${r.sc?.totalTests}`);
+    check("get_test_plan", !r.isError && r.sc?.tests?.some((t) => t.key === TEST), `tests=${r.sc?.testsPage?.total}`);
   }
 
-  // No create_test_set tool exists yet: create one via the raw API for this test.
-  try {
-    const d = await raw(
-      `mutation ($jira: JSON!) { createTestSet(jira: $jira) { testSet { issueId jira(fields: ["key"]) } warnings } }`,
-      {
-        jira: {
-          fields: {
-            summary: `[MCP smoke test] ${tag} set — safe to delete`,
-            project: { key: PROJECT },
-            labels: ["mcp-smoke-test"],
-          },
-        },
-      },
-    );
-    created.testSet = { key: d.createTestSet.testSet.jira.key, issueId: d.createTestSet.testSet.issueId };
-  } catch (e) {
-    check("(setup) raw createTestSet", false, e.message);
-  }
+  r = await call("create_test_set", {
+    project_key: PROJECT,
+    summary: `[MCP smoke test] ${tag} set — safe to delete`,
+    labels: "mcp-smoke-test",
+    test_keys: [TEST],
+  });
+  check(
+    "create_test_set (+ test)",
+    !r.isError && r.sc?.includedTestIssueIds?.length === 1,
+    r.isError ? r.text : r.sc.key,
+  );
+  if (!r.isError) created.testSet = { key: r.sc.key, issueId: r.sc.issueId };
   if (created.testSet) {
+    r = await call("remove_tests_from_test_set", { test_set_key: created.testSet.key, test_keys: TEST });
+    check("remove_tests_from_test_set", !r.isError && r.sc?.removedKeys?.length === 1, r.text);
     r = await call("add_tests_to_test_set", { test_set_key: created.testSet.key, test_keys: [TEST] });
-    check("add_tests_to_test_set", !r.isError && r.sc?.addedTestIssueIds?.length === 1, r.text);
+    check("add_tests_to_test_set", !r.isError && r.sc?.addedIssueIds?.length === 1, r.text);
     r = await call("get_test_set", { test_set_key: created.testSet.key });
     check(
       "get_test_set",
       !r.isError && r.sc?.tests?.some((t) => t.key === TEST),
-      r.isError ? r.text : `tests=${r.sc?.totalTests}`,
+      r.isError ? r.text : `tests=${r.sc?.testsPage?.total}`,
     );
   }
 
@@ -224,14 +338,42 @@ try {
   check(
     "add_tests_to_test_execution (already present)",
     !r.isError,
-    `added=${r.sc?.addedTestIssueIds?.length} warnings=${r.sc?.warnings}`,
+    `added=${r.sc?.addedIssueIds?.length} warnings=${r.sc?.warnings}`,
   );
   r = await call("get_test_execution", { test_execution_key: EXEC });
   check(
     "get_test_execution",
     !r.isError && r.sc?.runs?.[0]?.testKey === TEST,
-    `runs=${r.sc?.totalRuns} status=${r.sc?.runs?.[0]?.status}`,
+    `runs=${r.sc?.runsPage?.total} status=${r.sc?.runs?.[0]?.status}`,
   );
+  r = await call("update_test_execution_environments", { test_execution_key: EXEC, add: "CWP_STAGE" });
+  check("environments add", !r.isError && r.sc?.added?.includes("CWP_STAGE"), r.text);
+  r = await call("get_test_execution", { test_execution_key: EXEC });
+  check(
+    "get_test_execution shows environment",
+    r.sc?.testEnvironments?.includes("CWP_STAGE"),
+    `envs=${r.sc?.testEnvironments}`,
+  );
+  r = await call("update_test_execution_environments", { test_execution_key: EXEC, remove: "CWP_STAGE" });
+  check("environments remove", !r.isError, r.text);
+  if (created.testPlan) {
+    r = await call("remove_test_executions_from_test_plan", {
+      test_plan_key: created.testPlan.key,
+      test_execution_keys: EXEC,
+    });
+    check("remove_test_executions_from_test_plan", !r.isError, r.text);
+    r = await call("add_test_executions_to_test_plan", {
+      test_plan_key: created.testPlan.key,
+      test_execution_keys: [EXEC],
+    });
+    check("add_test_executions_to_test_plan", !r.isError && r.sc?.addedIssueIds?.length === 1, r.text);
+    r = await call("get_test_plan", { test_plan_key: created.testPlan.key });
+    check(
+      "get_test_plan lists execution",
+      r.sc?.testExecutions?.some((e) => e.key === EXEC),
+      `execs=${r.sc?.testExecutions?.map((e) => e.key)}`,
+    );
+  }
   r = await call("get_test_run", { test_execution_key: EXEC, test_key: TEST });
   check(
     "get_test_run",
@@ -275,6 +417,28 @@ try {
     !r.isError && r.sc?.evidenceCount === 1,
     r.isError ? r.text : `ids=${r.sc.addedEvidenceIds.length}`,
   );
+  r = await call("get_test_run", { test_execution_key: EXEC, test_key: TEST });
+  check(
+    "get_test_run shows evidence",
+    r.sc?.evidence?.some((e) => e.filename === "note.txt") && r.sc.steps[0].evidence.length === 1,
+    `run=${r.sc?.evidence?.map((e) => e.filename)} step1=${r.sc?.steps?.[0]?.evidence?.map((e) => e.filename)}`,
+  );
+  r = await call("remove_evidence_from_test_run", { test_execution_key: EXEC, test_key: TEST, filenames: "note.txt" });
+  check("remove_evidence_from_test_run (run)", !r.isError, r.isError ? r.text : `removed=${r.sc.removedEvidence}`);
+  r = await call("remove_evidence_from_test_run", {
+    test_execution_key: EXEC,
+    test_key: TEST,
+    step_number: 1,
+    filenames: "step1-response.json",
+  });
+  check("remove_evidence_from_test_run (step)", !r.isError, r.isError ? r.text : `removed=${r.sc.removedEvidence}`);
+  r = await call("get_test_run", { test_execution_key: EXEC, test_key: TEST });
+  check(
+    "evidence gone",
+    r.sc?.evidence?.length === 0 && r.sc.steps[0].evidence.length === 0,
+    `run=${r.sc?.evidence?.length} step1=${r.sc?.steps?.[0]?.evidence?.length}`,
+  );
+
   r = await call("update_test_run_status", {
     test_execution_key: EXEC,
     test_key: TEST,
@@ -322,39 +486,66 @@ try {
   r = await call("get_test_run", { test_execution_key: EXEC, test_key: TEST });
   check("run status after import", !r.isError && r.sc?.status === "FAILED", `run=${r.sc?.status}`);
 
+  r = await call("get_test_run_history", { test_keys: TEST });
+  check(
+    "get_test_run_history",
+    !r.isError && r.sc?.runs?.some((x) => x.executionKey === EXEC),
+    r.isError ? r.text : `runs=${r.sc.total} first=${r.sc.runs[0]?.executionKey}:${r.sc.runs[0]?.status}`,
+  );
+  r = await call("get_test_run_history", { test_keys: TEST, statuses: "PASSED" });
+  check("get_test_run_history status filter", !r.isError && r.sc?.total === 0, `total=${r.sc?.total} (run is FAILED)`);
+
+  r = await call("remove_tests_from_test_execution", { test_execution_key: EXEC, test_keys: TEST });
+  check("remove_tests_from_test_execution", !r.isError && r.sc?.removedKeys?.length === 1, r.text);
+  r = await call("get_test_run", { test_execution_key: EXEC, test_key: TEST });
+  check("run gone after removal", r.isError && r.text.includes("is not in execution"), r.text);
+
   r = await call("export_cucumber_features", { test_keys: TEST });
   console.log(`INFO  export_cucumber_features on a Manual test → isError=${r.isError}: ${short(r.text, 200)}`);
 } catch (e) {
   check("scenario aborted", false, e.message);
 } finally {
+  // ---------- cleanup, through the server's own delete tool ----------
+  const leftovers = [];
+  if (process.env.SMOKE_KEEP === "1") {
+    console.log("CLEANUP skipped (SMOKE_KEEP=1)");
+  } else {
+    for (const [kind, toolKind] of [
+      ["testExecution", "test_execution"],
+      ["testPlan", "test_plan"],
+      ["testSet", "test_set"],
+      ["precondition", "precondition"],
+      ["test", "test"],
+    ]) {
+      const item = created[kind];
+      if (!item) continue;
+      const r = await call("delete_xray_issue", { key: item.key, kind: toolKind });
+      if (r.isError) leftovers.push(item.key);
+      console.log(
+        `CLEANUP ${r.isError ? `could not delete ${item.key}: ${short(r.text)}` : `deleted ${kind} ${item.key}`}`,
+      );
+    }
+    if (folderCreated && projectId) {
+      try {
+        await raw(
+          `mutation ($projectId: String, $path: String!) { deleteFolder(projectId: $projectId, path: $path) }`,
+          {
+            projectId,
+            path: FOLDER,
+          },
+        );
+        console.log(`CLEANUP deleted folder ${FOLDER}`);
+      } catch (e) {
+        leftovers.push(`folder ${FOLDER}`);
+        console.log(`CLEANUP could not delete folder ${FOLDER}: ${short(e.message)}`);
+      }
+    }
+  }
+  if (leftovers.length) console.log(`LEFTOVERS (delete manually): ${leftovers.join(", ")}`);
   await client.close();
 }
 
-// ---------- cleanup (raw API; the server has no delete tools yet) ----------
-const deletes = [
-  ["testExecution", "deleteTestExecution"],
-  ["testPlan", "deleteTestPlan"],
-  ["testSet", "deleteTestSet"],
-  ["test", "deleteTest"],
-];
-const leftovers = [];
-if (process.env.SMOKE_KEEP === "1") {
-  console.log("CLEANUP skipped (SMOKE_KEEP=1)");
-} else {
-  for (const [kind, mutation] of deletes) {
-    const item = created[kind];
-    if (!item) continue;
-    try {
-      await raw(`mutation ($id: String!) { ${mutation}(issueId: $id) }`, { id: item.issueId });
-      console.log(`CLEANUP deleted ${kind} ${item.key}`);
-    } catch (e) {
-      leftovers.push(item.key);
-      console.log(`CLEANUP could not delete ${kind} ${item.key}: ${short(e.message)}`);
-    }
-  }
-}
 console.log(`\nCREATED ${JSON.stringify(Object.fromEntries(Object.entries(created).map(([k, v]) => [k, v.key])))}`);
-if (leftovers.length) console.log(`LEFTOVERS (delete manually): ${leftovers.join(", ")}`);
 const failed = results.filter((r) => !r.ok);
 console.log(`\nSUMMARY ${results.length - failed.length}/${results.length} passed`);
 process.exit(failed.length ? 1 : 0);

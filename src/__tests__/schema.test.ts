@@ -60,7 +60,7 @@ const sources = readdirSync(srcDir, { recursive: true, encoding: "utf8" })
 const documents = sources.flatMap(({ file, text }) =>
   [...text.matchAll(/`\s*((?:query|mutation)\b[^`]*)`/g)]
     .map((m) => m[1] ?? "")
-    .filter((doc) => !doc.includes("${"))
+    .filter((doc) => doc.includes("{") && !doc.includes("${"))
     .map((doc) => ({ file, doc })),
 );
 
