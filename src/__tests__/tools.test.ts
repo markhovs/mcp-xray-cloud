@@ -745,3 +745,16 @@ describe("index-lag errors", () => {
     }
   });
 });
+
+describe("evidence fence through the tools", () => {
+  it("update_test_run_step refuses an evidence path outside the allowed folders before touching Xray", async () => {
+    const result = await mcp.call("update_test_run_step", {
+      test_execution_key: "OEP-100",
+      test_key: "OEP-1",
+      step_number: 1,
+      evidence_paths: [`${process.env.HOME ?? "/Users/someone"}/.ssh/id_rsa`],
+    });
+    expect(result.isError).toBe(true);
+    expect(xray.graphql).not.toHaveBeenCalled();
+  });
+});

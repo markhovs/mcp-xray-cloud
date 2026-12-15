@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises";
-import { basename, extname } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { RequestOptions, XrayCloudClient } from "../client.js";
+import { type Evidence, filesToEvidence } from "../evidence.js";
 import {
   ANNOTATIONS,
   listInput,
@@ -17,53 +16,12 @@ import {
 } from "../helpers.js";
 import { resolveIssueId, resolveIssueIds, untilIndexed } from "../lookups.js";
 
-const MIME_BY_EXT: Record<string, string> = {
-  ".json": "application/json",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".txt": "text/plain",
-  ".log": "text/plain",
-  ".html": "text/html",
-  ".xml": "application/xml",
-  ".csv": "text/csv",
-  ".pdf": "application/pdf",
-  ".har": "application/json",
-};
-
-interface Evidence {
-  filename: string;
-  mimeType: string;
-  data: string;
-}
-
 /** Xray only accepts YYYY-MM-DDTHH:mm:ssZ; normalize any parseable timestamp to that (UTC, no millis). */
 function xrayTimestamp(value: string | undefined, field: string): string | undefined {
   if (value === undefined) return undefined;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) throw new XrayToolError(`${field} is not a valid timestamp: ${value}`);
   return `${date.toISOString().slice(0, 19)}Z`;
-}
-
-/** Read files from disk and turn them into Xray AttachmentDataInput evidence (base64, MIME by extension). */
-async function filesToEvidence(paths: readonly string[]): Promise<Evidence[]> {
-  return Promise.all(
-    paths.map(async (p) => {
-      let bytes: Buffer;
-      try {
-        bytes = await readFile(p);
-      } catch (err) {
-        throw new XrayToolError(`Cannot read evidence file ${p}: ${(err as Error).message}`);
-      }
-      return {
-        filename: basename(p),
-        mimeType: MIME_BY_EXT[extname(p).toLowerCase()] ?? "application/octet-stream",
-        data: bytes.toString("base64"),
-      };
-    }),
-  );
 }
 
 /** Merge inline base64 evidence and evidence read from local paths. */
@@ -318,7 +276,7 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
           .array(z.string())
           .optional()
           .describe(
-            'Local file paths to attach as evidence; the server reads & base64-encodes them, e.g. ["/tmp/cwp_step1_resp.json"]',
+            'Local file paths to attach as evidence; the server reads & base64-encodes them, e.g. ["/tmp/cwp_step1_resp.json"]. Only files under the allowed evidence folders (system temp by default; XRAY_EVIDENCE_ROOTS) can be read.',
           ),
       }),
       outputSchema: z.object({
@@ -464,7 +422,9 @@ export function registerTestRunTools(server: McpServer, client: XrayCloudClient)
         evidence_paths: z
           .array(z.string())
           .optional()
-          .describe("Local file paths to attach as evidence; the server reads & base64-encodes them"),
+          .describe(
+            "Local file paths to attach as evidence; the server reads & base64-encodes them. Only files under the allowed evidence folders (system temp by default; XRAY_EVIDENCE_ROOTS) can be read.",
+          ),
       }),
       outputSchema: z.object({
         ...runRef,

@@ -10,7 +10,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that c
 
 Manage tests, test plans, executions, and import CI results — all through natural language via Claude or any MCP-compatible client.
 
-Built on the MCP TypeScript SDK v2 (`@modelcontextprotocol/server`) and the [2026-07-28 MCP specification](https://modelcontextprotocol.io/specification/2026-07-28); clients still on the 2025 handshake are served by the same server. Forked from [remynln/mcp-xray-cloud](https://github.com/remynln/mcp-xray-cloud) and extended with manual-step authoring, run execution/results, evidence, and set/execution management.
+Built on the MCP TypeScript SDK v2 (`@modelcontextprotocol/server`) and the [2026-07-28 MCP specification](https://modelcontextprotocol.io/specification/2026-07-28); clients still on the 2025 handshake are served by the same server. See [CHANGELOG.md](CHANGELOG.md) for what changed in 2.0.0. Forked from [remynln/mcp-xray-cloud](https://github.com/remynln/mcp-xray-cloud) and extended with manual-step authoring, run execution/results, evidence, and set/execution management.
 
 ## Features
 
@@ -48,13 +48,14 @@ npm run build
 
 Set these environment variables:
 
-| Variable                      | Required | Description                                                                                                                                                                                |
-| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `XRAY_CLIENT_ID`              | Yes      | Xray Cloud API client ID                                                                                                                                                                   |
-| `XRAY_CLIENT_SECRET`          | Yes      | Xray Cloud API client secret                                                                                                                                                               |
-| `XRAY_BASE_URL`               | No       | Override API base URL (default: `https://xray.cloud.getxray.app`)                                                                                                                          |
-| `XRAY_TIMEOUT_MS`             | No       | Per-request timeout in milliseconds (default: `60000`)                                                                                                                                     |
-| `XRAY_LOOKUP_RETRY_DELAYS_MS` | No       | Backoff (comma-separated ms) for retrying key lookups that find nothing, to ride out Jira search-index lag right after an issue is created (default: `500,1000,2000,4000`; empty disables) |
+| Variable                      | Required | Description                                                                                                                                                                                                              |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `XRAY_CLIENT_ID`              | Yes      | Xray Cloud API client ID                                                                                                                                                                                                 |
+| `XRAY_CLIENT_SECRET`          | Yes      | Xray Cloud API client secret                                                                                                                                                                                             |
+| `XRAY_BASE_URL`               | No       | Override API base URL (default: `https://xray.cloud.getxray.app`)                                                                                                                                                        |
+| `XRAY_TIMEOUT_MS`             | No       | Per-request timeout in milliseconds (default: `60000`)                                                                                                                                                                   |
+| `XRAY_EVIDENCE_ROOTS`         | No       | Folders `evidence_paths` may read from, separated by `:` (default: the system temp folders). Files elsewhere — and symlinks pointing elsewhere — are refused, so a steered tool call cannot upload arbitrary local files |
+| `XRAY_LOOKUP_RETRY_DELAYS_MS` | No       | Backoff (comma-separated ms) for retrying key lookups that find nothing, to ride out Jira search-index lag right after an issue is created (default: `500,1000,2000,4000`; empty disables)                               |
 
 ## Usage with Claude Desktop
 
@@ -92,6 +93,7 @@ Conventions shared by every tool:
 - **Annotations** — every tool declares MCP tool annotations: `list_*`, `get_*` and `export_*` are read-only; tools that overwrite or reset existing data (`update_*`, `reset_test_run`, imports) are marked destructive, so clients can ask for confirmation before running them.
 - **Errors** — failures (API errors, unknown keys, invalid input, unreadable evidence files) come back as tool results with `isError: true` and a readable message. Lookups and local file reads happen before any write, so a bad key or path fails without side effects.
 - **Cancellation** — cancelling a tool call aborts its in-flight Xray requests.
+- **Evidence files** — `evidence_paths` only reads regular files (up to 50 MB) under the allowed evidence folders (`XRAY_EVIDENCE_ROOTS`, default: system temp), resolving symlinks first. Write evidence there (e.g. `/tmp/…`) before attaching it.
 - **Test types** — projects can rename and add Xray test types (e.g. "Manual Feature Test"). `create_test` / `update_test` take the type name as configured in the project, default to the project's default type, and still accept the stock names `Manual` / `Cucumber` / `Generic` (mapped by kind). Steps, Gherkin or unstructured content is checked against the type's kind.
 - **Paging** — `list_*` tools and `get_test_run_history` take `limit` / `start` and return `total`, `start` and `nextStart` (null on the last page). `get_test_plan`, `get_test_set`, `get_test_execution` and `get_precondition` page their nested lists the same way (`tests_start`, `executions_start`, `runs_start`). Run lookups go straight to the run, so executions of any size work.
 - **Filters** — list tools take a `project_key` and/or any `jql`; `list_tests` also filters by labels, component and repository folder.

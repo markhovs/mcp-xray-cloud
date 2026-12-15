@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -40,6 +42,44 @@ describe.skipIf(!existsSync(entry))("stdio entrypoint (dist)", () => {
       expect(JSON.stringify(result.content)).toContain("Cannot reach Xray at http://127.0.0.1:9");
     } finally {
       await client.close();
+    }
+  });
+
+  it("accepts evidence from the agent's temp folder even though the host passes no TMPDIR", async () => {
+    // Hosts launch servers with a minimal environment (no TMPDIR); the agent writes evidence to its own
+    // temp folder (on macOS the per-user /var/folders/…/T). That folder must still be allowed.
+    const dir = mkdtempSync(join(tmpdir(), "xray-e2e-evidence-"));
+    const file = join(dir, "step.json");
+    writeFileSync(file, "{}");
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [entry],
+      env: {
+        ...getDefaultEnvironment(),
+        XRAY_CLIENT_ID: "test-id",
+        XRAY_CLIENT_SECRET: "test-secret",
+        XRAY_BASE_URL: "http://127.0.0.1:9",
+      },
+      stderr: "ignore",
+    });
+    expect(getDefaultEnvironment().TMPDIR).toBeUndefined();
+    const client = new Client({ name: "e2e", version: "0.0.0" });
+    await client.connect(transport);
+    try {
+      const call = (path: string) =>
+        client.callTool({
+          name: "update_test_run_step",
+          arguments: { test_execution_key: "E-1", test_key: "T-1", step_number: 1, evidence_paths: [path] },
+        });
+      // Allowed: evidence is accepted, then the (unreachable) Xray call fails.
+      const ok = await call(file);
+      expect(JSON.stringify(ok.content)).toContain("Cannot reach Xray");
+      // Outside every allowed folder: refused before any Xray call.
+      const refused = await call(fileURLToPath(new URL("../../package.json", import.meta.url)));
+      expect(JSON.stringify(refused.content)).toContain("outside the allowed folders");
+    } finally {
+      await client.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
